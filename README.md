@@ -147,6 +147,7 @@ Major workspaces:
 - `packages/electron` — Desktop application (Electron)
 - `packages/runtime` — Cross-platform runtime services (AI, sync, Lexical editor)
 - `packages/collab-protocol` — Wire-format types for the collaboration sync protocol (shared with the sync server)
+- `packages/local-server` — Prototype of a small self-hosted sync server for a private network
 - `packages/extension-sdk` — Extension development kit
 - `packages/extensions` — Built-in extensions
 

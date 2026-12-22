@@ -2004,6 +2004,22 @@ importers:
         specifier: 7.3.7
         version: 7.3.7(@types/node@20.19.43)(jiti@2.7.0)(terser@5.46.1)(yaml@2.8.3)
 
+  packages/local-server:
+    dependencies:
+      ws:
+        specifier: 8.23.0
+        version: 8.23.0(bufferutil@4.1.0)(utf-8-validate@5.0.10)
+      yjs:
+        specifier: 13.6.33
+        version: 13.6.33
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
   packages/local-wiki:
     dependencies:
       js-yaml:

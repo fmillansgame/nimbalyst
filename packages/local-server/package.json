@@ -1,0 +1,23 @@
+{
+  "name": "@nimbalyst/local-server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Small self-hosted sync server for a team on a private network.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "node ../../scripts/tsc-native.mjs --noEmit"
+  },
+  "dependencies": {
+    "ws": "^8.19.0",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1",
+    "typescript": "^6.0.3"
+  }
+}
