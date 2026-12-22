@@ -2,6 +2,7 @@ import { type IncomingMessage, type ServerResponse, createServer } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
+import { AdminPage } from './adminPage.ts';
 import { Auth, SignInError } from './auth.ts';
 import { type Connection, Connections, CLOSE_REMOVED_FROM_TEAM } from './connections.ts';
 import { DocumentRoom } from './documentRoom.ts';
@@ -18,6 +19,8 @@ export interface LocalServerOptions {
   dataDir: string;
   host: string;
   port: number;
+  /** Opens `/admin`. */
+  adminPassword?: string;
 }
 
 export interface LocalServer {
@@ -57,13 +60,14 @@ function sendJson(response: ServerResponse, status: number, value: object): void
 
 export async function startLocalServer(options: LocalServerOptions): Promise<LocalServer> {
   const store = new Store(options.dataDir);
-  const auth = new Auth(store);
+  const auth = new Auth(store, options.adminPassword);
   const connections = new Connections(store);
   const teamRoom = new TeamRoom(store, connections);
   const documentRoom = new DocumentRoom(store, connections, teamRoom);
   const teamApi = new TeamApi(store, auth, connections);
+  const adminPage = new AdminPage(store, auth, teamApi);
 
-  async function handleLoginForm(request: IncomingMessage, response: ServerResponse, registering: boolean): Promise<void> {
+  async function handleLoginForm(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const form = new URLSearchParams(await readBody(request));
     const flow = { clientRedirect: form.get('client_redirect') ?? '', state: form.get('state') ?? '' };
     const callback = parseAppCallback(flow.clientRedirect, flow.state);
@@ -72,9 +76,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
     const password = form.get('password') ?? '';
     const client = request.socket.remoteAddress ?? '';
     try {
-      const user = registering
-        ? await auth.register(email, password, form.get('code') ?? '', client)
-        : await auth.signIn(email, password, client);
+      const user = await auth.signIn(email, password, client);
       const session = auth.createSession(user);
       sendSignedInPage(response, callback, {
         session_token: session.token,
@@ -86,7 +88,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
       });
     } catch (error) {
       if (!(error instanceof SignInError)) throw error;
-      sendLoginPage(response, flow, { error: error.message, email, registering });
+      sendLoginPage(response, flow, { error: error.message, email });
     }
   }
 
@@ -103,9 +105,7 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
         return sendLoginPage(response, { clientRedirect: clientRedirect!, state: state! });
       }
       case 'POST /auth/login':
-        return handleLoginForm(request, response, false);
-      case 'POST /auth/register':
-        return handleLoginForm(request, response, true);
+        return handleLoginForm(request, response);
       case 'POST /api/auth/magic-link':
         throw new HttpError(501, 'This server does not send email. Use the browser sign-in button instead.');
       case 'POST /auth/refresh': {
@@ -123,6 +123,15 @@ export async function startLocalServer(options: LocalServerOptions): Promise<Loc
       }
     }
 
+    if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) {
+      return adminPage.handle({
+        method: request.method ?? '',
+        path: url.pathname,
+        form: new URLSearchParams(await readBody(request)),
+        cookies: request.headers.cookie ?? '',
+        client: request.socket.remoteAddress ?? '',
+      }, response);
+    }
     if (!url.pathname.startsWith('/api/')) throw new HttpError(404, 'Not found');
     const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1];
     const identity = token ? auth.verifyJwt(token) : null;

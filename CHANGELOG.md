@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 <!-- New features go here -->
 - You can use your own sync server for sign-in, teams and mobile sync: set its address in Settings > Accounts > **Sync server**
-- Local sync server (alpha): run a small server on your own network so a team can sign in, invite members and edit shared Markdown pages together without the Nimbalyst cloud. See `packages/local-server/README.md`
+- Local sync server (alpha): run a small server on your own network, with a web page to manage its users, so a team can sign in, invite members and edit shared Markdown pages together without the Nimbalyst cloud. See `packages/local-server/README.md`
 
 ### Changed
 <!-- Changes to existing functionality go here -->

@@ -47,7 +47,8 @@ function hiddenFields(html: string): Record<string, string> {
 interface Account { email: string; token: string; jwt: string; personalOrgId: string }
 
 async function register(email: string): Promise<Account> {
-  const response = await submit('/auth/register', { email, password: PASSWORD, code: server.auth.signupCode });
+  await server.auth.createUser(email, PASSWORD);
+  const response = await submit('/auth/login', { email, password: PASSWORD });
   expect(response.status).toBe(200);
   const fields = hiddenFields(await response.text());
   return { email, token: fields.session_token, jwt: fields.session_jwt, personalOrgId: fields.org_id };
@@ -137,24 +138,21 @@ function yUpdate(value: string): string {
 
 describe('sign-in', () => {
   it('hands tokens only to the app loopback listener', async () => {
+    await register('a@example.test');
     for (const target of ['https://evil.test/auth/callback', 'http://127.0.0.1.evil.test:80/auth/callback',
       'http://localhost:50123/auth/callback', 'http://127.0.0.1:50123/other']) {
-      expect((await submit('/auth/register', {
-        email: 'a@example.test', password: PASSWORD, code: server.auth.signupCode, client_redirect: target,
-      })).status).toBe(400);
+      const response = await submit('/auth/login', { email: 'a@example.test', password: PASSWORD, client_redirect: target });
+      expect(response.status).toBe(400);
+      expect(await response.text()).not.toContain('session_token');
     }
-    // Refused before the account was created.
-    expect((await submit('/auth/login', { email: 'a@example.test', password: PASSWORD })).status).toBe(400);
   });
 
-  it('needs the signup code to register and the right password to sign in', async () => {
-    expect((await submit('/auth/register', { email: 'a@example.test', password: PASSWORD, code: 'guess' })).status).toBe(400);
+  it('accepts only the right password, and nobody can create their own account', async () => {
     await register('a@example.test');
-    expect((await submit('/auth/register', {
-      email: 'A@example.test', password: 'another password', code: server.auth.signupCode,
-    })).status).toBe(400);
     expect((await submit('/auth/login', { email: 'a@example.test', password: 'another password' })).status).toBe(400);
-    expect((await submit('/auth/login', { email: 'a@example.test', password: PASSWORD })).status).toBe(200);
+    expect((await submit('/auth/login', { email: 'A@example.test', password: PASSWORD })).status).toBe(200);
+    expect((await submit('/auth/register', { email: 'b@example.test', password: PASSWORD })).status).toBe(404);
+    expect((await submit('/auth/login', { email: 'b@example.test', password: PASSWORD })).status).toBe(400);
   });
 
   it('stops password guessing, even with the right password at the end', async () => {
@@ -186,6 +184,98 @@ describe('sign-in', () => {
     expect((await api('GET', '/teams', `${header}.${forged}.${signature}`)).status).toBe(401);
     const unsigned = Buffer.from('{"alg":"none"}').toString('base64url');
     expect((await api('GET', '/teams', `${unsigned}.${payload}.`)).status).toBe(401);
+  });
+});
+
+describe('user administration', () => {
+  async function openAdmin() {
+    const signIn = await fetch(`${base()}/admin/login`, {
+      method: 'POST', body: new URLSearchParams({ password: 'admin' }), redirect: 'manual',
+    });
+    expect(signIn.status).toBe(303);
+    const cookie = signIn.headers.get('set-cookie')!.split(';')[0];
+    return async (path: string, fields?: Record<string, string>) => {
+      const response = await fetch(`${base()}/admin${path}`, {
+        method: fields ? 'POST' : 'GET', headers: { cookie }, body: fields && new URLSearchParams(fields),
+      });
+      return { status: response.status, html: await response.text() };
+    };
+  }
+  const userId = (html: string, email: string) => new RegExp(`<td>${email}</td>[^]*?name="user" value="([^"]+)"`).exec(html)![1];
+
+  it('does nothing without the admin password', async () => {
+    await register('a@example.test');
+    const refused = await fetch(`${base()}/admin/login`, { method: 'POST', body: new URLSearchParams({ password: 'guess' }) });
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get('set-cookie')).toBeNull();
+    const page = await fetch(`${base()}/admin`, { headers: { cookie: 'nimbalyst_admin=guess' } });
+    expect(page.status).toBe(401);
+    expect(await page.text()).not.toContain('a@example.test');
+    const add = await fetch(`${base()}/admin/users/add`, {
+      method: 'POST', body: new URLSearchParams({ email: 'b@example.test', password: PASSWORD }),
+    });
+    expect(add.status).toBe(401);
+    expect((await submit('/auth/login', { email: 'b@example.test', password: PASSWORD })).status).toBe(400);
+  });
+
+  it('adds a user who signs in and is already in the chosen organization', async () => {
+    const alice = await register('alice@example.test');
+    const { data: org } = await api('POST', '/teams', alice.jwt, { name: 'Studio' });
+    const admin = await openAdmin();
+    const add = { email: 'Bob@example.test', password: PASSWORD, organization: org.orgId, role: 'viewer' };
+    expect((await admin('/users/add', { ...add, organization: 'unknown' })).status).toBe(404);
+    expect((await admin('/users/add', { ...add, password: 'short' })).status).toBe(400);
+    expect((await admin('/users/add', add)).status).toBe(200);
+    expect((await admin('/users/add', add)).status).toBe(400);
+
+    const fields = hiddenFields(await (await submit('/auth/login', { email: 'bob@example.test', password: PASSWORD })).text());
+    expect((await api('GET', '/teams', fields.session_jwt)).data.teams).toMatchObject([
+      { orgId: org.orgId, role: 'viewer', membershipType: 'active_member' },
+    ]);
+  });
+
+  it('accepts a pending invitation when adding someone to an organization', async () => {
+    const alice = await register('alice@example.test');
+    const bob = await register('bob@example.test');
+    const { data: org } = await api('POST', '/teams', alice.jwt, { name: 'Studio' });
+    const a = await enter(alice, org.orgId);
+    await api('POST', `/teams/${org.orgId}/invite`, a.jwt, { email: bob.email });
+    const admin = await openAdmin();
+    const add = { user: userId((await admin('')).html, bob.email), organization: org.orgId, role: 'admin' };
+    expect((await admin('/users/organization', add)).status).toBe(200);
+    expect((await admin('/users/organization', add)).status).toBe(409);
+    expect((await api('GET', '/teams', bob.jwt)).data.teams).toMatchObject([{ role: 'admin', membershipType: 'active_member' }]);
+  });
+
+  it('replaces a password with a generated one and ends the old sessions', async () => {
+    const account = await register('a@example.test');
+    const admin = await openAdmin();
+    const { html } = await admin('/users/password', { user: userId((await admin('')).html, account.email), password: '' });
+    const password = /New password for a@example\.test: ([\w-]+)/.exec(html)![1];
+    expect((await submit('/auth/login', { email: account.email, password: PASSWORD })).status).toBe(400);
+    expect((await submit('/auth/login', { email: account.email, password })).status).toBe(200);
+    const refresh = await fetch(`${base()}/auth/refresh`, { method: 'POST', body: JSON.stringify({ session_token: account.token }) });
+    expect(refresh.status).toBe(401);
+  });
+
+  it('deletes a user only once confirmed, and never the last admin of others', async () => {
+    const { alice, bob, b } = await teamOfTwo();
+    await api('POST', '/teams', bob.jwt, { name: 'Bob <solo>' });
+    const socket = rawSocket(b, 'team');
+    await socket.opened;
+    const admin = await openAdmin();
+    const { html } = await admin('');
+    expect((await admin('/users/delete', { user: userId(html, alice.email), confirmed: 'yes' })).status).toBe(409);
+
+    const user = userId(html, bob.email);
+    const confirmation = (await admin('/users/delete', { user })).html;
+    expect(confirmation).toContain('Bob &#60;solo&#62;');
+    expect(confirmation).not.toContain('Studio');
+    expect((await api('GET', '/teams', bob.jwt)).status).toBe(200);
+
+    expect((await admin('/users/delete', { user, confirmed: 'yes' })).status).toBe(200);
+    expect((await api('GET', '/teams', bob.jwt)).status).toBe(401);
+    await eventually(() => expect(socket.closeCode()).toBe(4002));
   });
 });
 

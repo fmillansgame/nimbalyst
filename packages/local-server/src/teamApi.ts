@@ -1,6 +1,6 @@
 import type { Auth, Identity } from './auth.ts';
 import { type Connections, CLOSE_REMOVED_FROM_TEAM } from './connections.ts';
-import { type MemberRow, type ProjectRow, type Store, isAdmin, newId } from './store.ts';
+import { type MemberRow, type OrgRow, type ProjectRow, type Store, type UserRow, isAdmin, newId } from './store.ts';
 import { DEFAULT_SETTINGS } from './teamRoom.ts';
 
 export class HttpError extends Error {
@@ -15,7 +15,7 @@ export class HttpError extends Error {
 type Body = Record<string, unknown>;
 
 // 'guest' is left out: it means access to chosen projects only, which this server does not enforce.
-const ROLES = ['owner', 'admin', 'member', 'viewer'];
+export const ROLES = ['owner', 'admin', 'member', 'viewer'];
 
 function requiredText(body: Body, field: string): string {
   const value = body[field];
@@ -133,10 +133,34 @@ export class TeamApi {
     }
   }
 
-  /** Delete an account. Refused while it is the only admin of an organization that has other members. */
   deleteAccount(identity: Identity): object {
-    const { user } = identity;
-    if (identity.orgId !== user.personal_org_id) throw new HttpError(403, 'Use a personal session');
+    if (identity.orgId !== identity.user.personal_org_id) throw new HttpError(403, 'Use a personal session');
+    this.deleteUser(identity.user);
+    return { deleted: true };
+  }
+
+  /** The organizations that `deleteUser` would delete along with the account. */
+  organizationsOnlyUsedBy(user: UserRow): OrgRow[] {
+    return this.store.all(
+      `SELECT * FROM orgs WHERE id IN (SELECT org_id FROM members WHERE email = ? AND active = 1)
+        AND id NOT IN (SELECT org_id FROM members WHERE email <> ? AND active = 1)`,
+      user.email, user.email,
+    );
+  }
+
+  /** Put someone straight into an organization, accepting any invitation they had. */
+  addMember(orgId: string, email: string, requestedRole: unknown): void {
+    const role = requiredRole(requestedRole);
+    const existing = this.store.memberByEmail(orgId, email);
+    if (existing?.active) throw new HttpError(409, 'This person is already in the organization');
+    const id = existing?.id ?? newId('member');
+    if (existing) this.store.run('UPDATE members SET active = 1, role = ? WHERE id = ?', role, id);
+    else this.store.run('INSERT INTO members VALUES (?, ?, ?, ?, 1, ?)', id, orgId, email, role, Date.now());
+    this.connections.broadcast(orgId, null, { type: 'memberAdded', member: { userId: id, role, email } });
+  }
+
+  /** Delete an account. Refused while it is the only admin of an organization that has other members. */
+  deleteUser(user: UserRow): void {
     const memberships = this.store.all<MemberRow>('SELECT * FROM members WHERE email = ?', user.email);
     this.store.transaction(() => {
       for (const membership of memberships) {
@@ -149,7 +173,6 @@ export class TeamApi {
     });
     const ids = new Set(memberships.map((membership) => membership.id));
     this.connections.closeWhere((c) => ids.has(c.memberId), CLOSE_REMOVED_FROM_TEAM);
-    return { deleted: true };
   }
 
   private list({ user }: Identity): object {
