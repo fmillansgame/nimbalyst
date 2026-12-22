@@ -318,6 +318,7 @@ Thirteen built-in provider lanes, plus any agent an extension contributes. Every
 - Hierarchical session navigation follows nested orchestrators within workstreams and worktrees on iOS and Android
 - Create and follow Meta Agent sessions with children grouped under their parent when the desktop-synced Meta Agent alpha feature is enabled
 - Multiple signed-in accounts with an active account for personal sync
+- Custom sync server — Settings > Accounts sets the address of a self-hosted sync server for sign-in, teams, mobile pairing and share links, with a connection test. `http://` is accepted only on a private network, and changing the server signs every account out first
 - Mobile voice mode (soft chime + haptic cue when the session connects and it's your turn to talk)
 - Mobile voice audio selection: view the active microphone and speaker, choose supported routes through native pickers (iOS 26 microphone picker with an older-iOS fallback), and switch to the phone speaker. Headphone disconnection pauses voice until explicit Resume.
 - Mobile voice: asking the voice agent to start a new session opens it automatically on the device that asked

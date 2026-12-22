@@ -48,11 +48,14 @@ const PRODUCTION_SYNC_URL = 'wss://sync.nimbalyst.com';
 const DEVELOPMENT_SYNC_URL = 'ws://localhost:8790';
 
 /**
- * Only dev builds honor `config.environment`; production always pairs against
- * production sync, and dev builds default to it too.
+ * A self-hosted server wins. Otherwise only dev builds honor
+ * `config.environment`; production always pairs against production sync, and
+ * dev builds default to it too.
  */
 export function useEffectiveSyncServerUrl(): string {
   const config = useAtomValue(syncConfigAtom);
+  // Stored as an http(s) origin; the phone expects ws(s).
+  if (config.customServerUrl) return config.customServerUrl.replace(/^http/, 'ws');
   const environment = import.meta.env.DEV ? config.environment : undefined;
   return environment === 'development' ? DEVELOPMENT_SYNC_URL : PRODUCTION_SYNC_URL;
 }

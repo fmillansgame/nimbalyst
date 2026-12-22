@@ -1,7 +1,7 @@
 import { registerProviderCredentialHandlers } from './ProviderCredentialHandlers';
 import { registerOpenAICompatibleHandlers } from './OpenAICompatibleHandlers';
 import { registerCloudflareSandboxHandlers } from './CloudflareSandboxHandlers';
-import { BrowserWindow, safeStorage, session, dialog } from 'electron';
+import { BrowserWindow, net, safeStorage, session, dialog } from 'electron';
 import { getWindowIdForWindow, windowStates } from '../window/windowState';
 import { applyAnalyticsEnabled } from '../services/analytics/applyAnalyticsEnabled';
 import { safeHandle, safeOn } from '../utils/ipcRegistry';
@@ -49,7 +49,7 @@ import {
     setAgentWorkflowSourceSettings, setAgentWorkflowExportSettings,
 } from '../utils/store';
 import { getEnhancedPath } from '../services/shellEnvironment';
-import { getCollabSyncHttpUrl } from '../utils/collabSyncUrl';
+import { getCollabSyncHttpUrl, getDefaultSyncHttpUrl } from '../utils/collabSyncUrl';
 import { logger } from '../utils/logger';
 import { getSettingsService, isSettingKey } from '../services/SettingsService';
 import { assertRendererMayWriteSetting } from '../../shared/settings/keys';
@@ -83,6 +83,8 @@ import { listPersonalSyncDevices, updatePersonalSyncDevices } from '../services/
 import { createProjectSyncScopeWrites } from '../services/sync/projectSyncScopeWrites';
 import { applySyncPreferences, withPairingIdentity, type ProjectModeRequest } from '../services/sync/projectSyncConfig';
 import { runProjectScopeWrite } from '../services/sync/projectSyncScopeWrites';
+import { setCustomSyncServer, testSyncServer } from '../services/sync/customSyncServer';
+import { invalidateShareListCache } from './ShareHandlers';
 import { claimPhonePaired } from '../services/sync/phonePairedClaims';
 import { listCoverageCandidates } from '../services/sync/projectSyncCandidates';
 import { otherDeviceGate, personalSyncEverRan } from '../services/sync/otherDeviceGate';
@@ -1101,6 +1103,34 @@ export function registerSettingsHandlers() {
             return { success: false, error: message };
         }
     });
+
+    // Use another sync server, or the default one with null. Signs every account
+    // out first; see setCustomSyncServer.
+    safeHandle('sync:set-custom-server', (_event, url: string | null, forceOfflinePurge = false) => runProjectScopeWrite(() => {
+        ensureStytchInitialized();
+        return setCustomSyncServer({
+            getConfig: getSessionSyncConfig,
+            setConfig: setSessionSyncConfig,
+            getCurrentServer: getCollabSyncHttpUrl,
+            getDefaultServer: getDefaultSyncHttpUrl,
+            purgeOfflineData: options => purgeOfflineCollabAccounts(
+                StytchAuth.getAccounts().map(account => account.personalUserId).filter((id): id is string => !!id),
+                options,
+            ),
+            signOut: StytchAuth.signOut,
+            reinitializeSync: () => repositoryManager.reinitializeSyncWithNewConfig(),
+            onConfigChanged: config => {
+                invalidateShareListCache();
+                for (const window of BrowserWindow.getAllWindows()) {
+                    if (!window.isDestroyed()) window.webContents.send('sync:config-updated', config);
+                }
+            },
+            warn: (message, error) => logger.main.warn(message, error),
+        }, url, forceOfflinePurge);
+    }));
+
+    safeHandle('sync:test-custom-server', (_event, url: string) =>
+        testSyncServer(url, (target, init) => net.fetch(target, init)));
 
     // Read the personal account's device list with the canonical derived sync
     // URL and personal-org JWT. The stored config intentionally omits serverUrl

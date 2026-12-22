@@ -284,7 +284,14 @@ export async function initializeSync(baseStore: SessionStore): Promise<SessionSt
 
   // Derived, never the persisted serverUrl: that one may be stale (e.g. an old
   // localhost URL left behind after switching from dev to production).
-  const serverUrl = getCollabSyncWsUrl();
+  let serverUrl: string;
+  try {
+    serverUrl = getCollabSyncWsUrl();
+  } catch (error) {
+    // Startup goes on with local sessions; the address is fixed in Settings.
+    logger.main.error('[SyncManager] Sync not started:', error);
+    return baseStore;
+  }
   logger.main.info(`[SyncManager] serverUrl=${serverUrl}`);
 
   // Require Stytch authentication for sync

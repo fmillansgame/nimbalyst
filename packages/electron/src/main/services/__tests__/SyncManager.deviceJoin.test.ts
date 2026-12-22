@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   configDeps: undefined as undefined | { isProjectEnabled(path: string): boolean },
   failWrite: false,
   credentials: vi.fn(() => ({ encryptionKeySeed: 'seed' })),
+  serverUrl: vi.fn(() => 'wss://sync.test'),
   hostname: 'original-host', member: 'member', userData: '',
   deviceInfo: undefined as undefined | (() => {deviceId: string}),
   fetchIndex: vi.fn(async () => ({ complete: true, indexProtocolVersion: 2, sessions: [], projects: [], deletedSessionIds: [] } as Awaited<ReturnType<NonNullable<import('@nimbalyst/runtime/sync/types').SyncProvider['fetchIndex']>>>)),
@@ -48,6 +49,7 @@ vi.mock('../../utils/store', () => ({
   getReleaseChannel: () => 'stable', getAlphaFeatures: h.settings, getDefaultAIModel: vi.fn(),
   getPreferredAgentLanguage: vi.fn(), store: { get: (key: string) => h.persisted.get(key), set: (key: string, value: unknown) => { if (h.failWrite) throw new Error('disk full'); h.persisted.set(key, value); } },
 }));
+vi.mock('../../utils/collabSyncUrl', () => ({ getCollabSyncWsUrl: h.serverUrl }));
 vi.mock('../../utils/logger', () => ({ logger: { main: { info: vi.fn(), debug: vi.fn(), warn: h.warn, error: vi.fn() } } }));
 vi.mock('../../utils/privateSettingsStore', () => ({ default: class { get(_key: string, fallback?: unknown) { return fallback; } } }));
 vi.mock('../credentials/providerCredentials', () => ({ subscribeProviderCredentialChanges: vi.fn(), getProviderCredentials: () => ({ availableKeys: () => ({}), mobileOpenAIKey: vi.fn() }) }));
@@ -100,6 +102,14 @@ beforeEach(async () => {
   expect(h.joined).toBeTypeOf('function');
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
+
+it('keeps local sessions usable when the stored server address is invalid', async () => {
+  h.serverUrl.mockImplementationOnce(() => { throw new Error('invalid address'); });
+  h.joined = undefined;
+  const local = {} as never;
+  await expect(initializeSync(local)).resolves.toBe(local);
+  expect(h.joined).toBeUndefined();
+});
 
 it('recovers an existing phone-created row through the real reconciliation on mobile join', async () => {
   const now = Date.now();

@@ -822,6 +822,7 @@ export interface SyncConfig {
   excludedProjects?: string[]; // workspace paths left off the phone in 'all' mode
   docSyncEnabledProjects?: string[]; // workspace paths that are enabled for document sync (alpha only)
   environment?: 'development' | 'production'; // dev only: override environment
+  customServerUrl?: string; // http(s) origin of a self-hosted sync server. Owned by main: change via sync:set-custom-server
   idleTimeoutMinutes?: number; // minutes before user is considered idle (default: 5)
   personalOrgId?: string; // persisted sync identity -- which org to use for sync room IDs
   personalUserId?: string;

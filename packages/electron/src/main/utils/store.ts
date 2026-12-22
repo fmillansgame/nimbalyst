@@ -326,6 +326,7 @@ interface AppStoreSchema {
     excludedProjects?: string[];
     // Dev-only: override environment (defaults to 'production' even in dev builds)
     environment?: 'development' | 'production';
+    customServerUrl?: string; // See SessionSyncConfig.customServerUrl
   };
   // Stytch Auth Configuration (project ID and public token only - secret stored in keychain)
   stytchAuth?: {
@@ -2420,6 +2421,9 @@ export interface SessionSyncConfig {
   docSyncEnabledProjects?: string[]; // workspace paths enabled for document sync (alpha only)
   // Dev-only: override environment (defaults to 'production' even in dev builds)
   environment?: 'development' | 'production';
+  // http(s) origin of a self-hosted sync server; missing = the Nimbalyst server.
+  // Changed only by sync:set-custom-server, which signs out first.
+  customServerUrl?: string;
   // Minutes before user is considered idle (for mobile push suppression). Default: 5
   idleTimeoutMinutes?: number;
   // Persisted sync identity -- which personal org/user to use for sync room IDs.

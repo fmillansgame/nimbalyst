@@ -9,6 +9,7 @@ vi.mock('@nimbalyst/runtime/ui/icons/MaterialSymbol', () => ({
   MaterialSymbol: ({ icon }: { icon: string }) => <span data-icon={icon} />,
 }));
 const mocks = vi.hoisted(() => ({
+  confirm: vi.fn(),
   dialogRef: { current: null as { open: ReturnType<typeof vi.fn> } | null },
   accountOrgListProps: [] as Array<{ group?: { personalOrgId: string }; indented?: boolean }>,
 }));
@@ -25,7 +26,7 @@ function renderedOrgGroups(): Array<{ personalOrgId: string; indented?: boolean 
 
 vi.mock('../../../../contexts/DialogContext', () => ({
   dialogRef: mocks.dialogRef,
-  useDialog: () => ({ confirm: vi.fn() }),
+  useDialog: () => ({ confirm: mocks.confirm }),
 }));
 vi.mock('../../../Accounts/AccountLoginForm', () => ({
   AccountLoginForm: () => null,
@@ -79,6 +80,7 @@ function renderAccounts(accounts: PersonalAccountSummary[], configOverrides: Rec
 
 describe('SyncPanel', () => {
   beforeEach(() => {
+    mocks.confirm.mockReset();
     mocks.dialogRef.current = { open: vi.fn() };
     mocks.accountOrgListProps.length = 0;
     (window as any).electronAPI = {
@@ -138,6 +140,56 @@ describe('SyncPanel', () => {
         expect.anything(),
         expect.objectContaining({ mode: 'reauth' }),
       );
+    });
+  });
+
+  describe('sync server', () => {
+    const enterAddress = (value: string) => {
+      fireEvent.click(screen.getByRole('radio', { name: 'Custom server' }));
+      fireEvent.change(screen.getByLabelText('Server address'), { target: { value } });
+    };
+    const switches = () => (window as any).electronAPI.invoke.mock.calls
+      .filter(([channel]: [string]) => channel === 'sync:set-custom-server')
+      .map(([, ...args]: unknown[]) => args);
+
+    it('changes nothing until the sign-out is confirmed', async () => {
+      mocks.confirm.mockResolvedValue(false);
+      renderAccounts([account()]);
+      enterAddress('http://192.168.1.10:8790/');
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1));
+      await waitFor(() => screen.getByRole('button', { name: 'Save' }));
+      expect(switches()).toEqual([]);
+    });
+
+    it('forces the offline purge only after its own confirmation', async () => {
+      mocks.confirm.mockResolvedValue(true);
+      (window as any).electronAPI.invoke = vi.fn(async (channel: string, _url: string, force?: boolean) =>
+        channel !== 'sync:set-custom-server' ? undefined
+          : force ? { success: true, changed: true }
+          : { success: false, requiresOfflinePurgeConfirmation: true, pendingDocumentCount: 2 });
+      renderAccounts([account()]);
+      enterAddress('http://192.168.1.10:8790/');
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await screen.findByText(/Server changed/);
+      expect(mocks.confirm).toHaveBeenCalledTimes(2);
+      expect(switches()).toEqual([['http://192.168.1.10:8790'], ['http://192.168.1.10:8790', true]]);
+    });
+
+    it('cannot save a public http address', () => {
+      renderAccounts([account()]);
+      enterAddress('http://sync.example.com');
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    });
+
+    it('returns to the Nimbalyst server with null', async () => {
+      mocks.confirm.mockResolvedValue(true);
+      renderAccounts([account()], { customServerUrl: 'https://sync.example.com' });
+      fireEvent.click(screen.getByRole('radio', { name: 'Nimbalyst' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(switches()).toEqual([[null]]));
     });
   });
 

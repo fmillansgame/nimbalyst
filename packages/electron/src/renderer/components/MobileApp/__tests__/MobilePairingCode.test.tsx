@@ -22,6 +22,7 @@ vi.mock('../usePairedDeviceWatch', () => ({
 }));
 
 import { track } from '../../../analytics/track';
+import { syncConfigAtom } from '../../../store/atoms/appSettings';
 import { MobilePairingCode } from '../MobilePairingCode';
 
 describe('MobilePairingCode', () => {
@@ -68,6 +69,19 @@ describe('MobilePairingCode', () => {
     });
     expect(pairedEvents()).toEqual([['sync_phone_paired', { surface: 'dialog' }]]);
     expect((window as any).electronAPI.invoke).toHaveBeenCalledWith('sync:claim-phone-paired', { key: ':p:500' });
+  });
+
+  it('pairs the phone with the self-hosted server', async () => {
+    const store = createStore();
+    store.set(syncConfigAtom, { enabled: false, serverUrl: '', customServerUrl: 'http://192.168.1.10:8790' });
+    await act(async () => {
+      render(
+        <Provider store={store}>
+          <MobilePairingCode email="me@example.com" onConnected={vi.fn()} surface="dialog" />
+        </Provider>,
+      );
+    });
+    expect((window as any).electronAPI.credentials.generateQRPayload).toHaveBeenCalledWith('ws://192.168.1.10:8790');
   });
 
   it('reports one sync_phone_paired when two windows watch the same pairing', async () => {

@@ -28,6 +28,20 @@ describe('collab sync server URL', () => {
     expect(urls()).toEqual(PRODUCTION);
   });
 
+  it.each(['development', 'production'])('uses a self-hosted server in a %s build, whatever the environment', (mode) => {
+    vi.stubEnv('NODE_ENV', mode);
+    stored.config = { environment: 'development', customServerUrl: 'http://192.168.1.10:8790' };
+    expect(urls()).toEqual(['ws://192.168.1.10:8790', 'http://192.168.1.10:8790']);
+    stored.config = { customServerUrl: 'https://sync.example.com' };
+    expect(urls()).toEqual(['wss://sync.example.com', 'https://sync.example.com']);
+  });
+
+  it('refuses to fall back to another server when the stored address is invalid', () => {
+    stored.config = { customServerUrl: 'http://sync.example.com' };
+    expect(getCollabSyncWsUrl).toThrow('invalid');
+    expect(getCollabSyncHttpUrl).toThrow('invalid');
+  });
+
   it('never uses the persisted serverUrl, which can be stale or malformed', () => {
     vi.stubEnv('NODE_ENV', 'development');
     stored.config = { serverUrl: 'was://sync.nimbalyst.com' };

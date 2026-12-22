@@ -4,17 +4,14 @@ import { organizationDirectoryStateAtom } from '../../../store/atoms/settingsDom
 import React, { useState, useEffect } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { MaterialSymbol } from '@nimbalyst/runtime/ui/icons/MaterialSymbol';
-import {
-  syncConfigAtom,
-  setSyncConfigAtom,
-  syncPreferencesOf,
-} from '../../../store/atoms/appSettings';
+import { syncConfigAtom } from '../../../store/atoms/appSettings';
 import { organizationDirectoryAtom, personalAccountsAtom } from '../../../store/atoms/settingsDomains';
 import { stytchAuthAtom } from '../../../store/atoms/stytchAuth';
 import { dialogRef, useDialog } from '../../../contexts/DialogContext';
 import { DIALOG_IDS } from '../../../dialogs';
 import { AccountLoginForm } from '../../Accounts/AccountLoginForm';
 import { AccountOrgList } from './AccountOrgList';
+import { SyncServerSection } from './SyncServerSection';
 import { groupOrganizationsByAccount } from './accountOrganizations';
 
 // SyncConfig is now exported from appSettings.ts
@@ -31,18 +28,10 @@ export type { SyncConfig } from '../../../store/atoms/appSettings';
  */
 export function SyncPanel() {
   const { confirm } = useDialog();
-  const isDevelopment = import.meta.env.DEV;
 
   // Sync config from Jotai atom
   const [config, setConfig] = useAtom(syncConfigAtom);
-  const [, updateConfig] = useAtom(setSyncConfigAtom);
 
-  // Only honor config.environment in dev builds - production always uses production sync
-  // Default to production even in dev builds (user must explicitly switch to development)
-  const effectiveEnvironment = isDevelopment ? config.environment : undefined;
-  const currentEnvironment = effectiveEnvironment || 'production';
-
-  const [, setAuthError] = useState<string | null>(null);
   const stytchAuth = useAtomValue(stytchAuthAtom) ?? { isAuthenticated: false, user: null };
 
   // Personal account and profile state stay separate from organization state.
@@ -90,42 +79,6 @@ export function SyncPanel() {
   useEffect(() => {
     if (stytchAuth.isAuthenticated) void window.electronAPI?.stytch?.refreshSession();
   }, [stytchAuth.isAuthenticated]);
-
-  // Environment switch handler (dev only)
-  // Saves config immediately so auth endpoints use the correct server
-  const handleEnvironmentSwitch = async (newEnv: 'development' | 'production') => {
-    // Build new config with environment - serverUrl is derived by the backend from environment
-    // Don't set serverUrl explicitly to avoid stale persisted values
-    // Preferences only: sync:set-config never carries project scope or on/off.
-    const newConfig = syncPreferencesOf({ ...config, environment: newEnv, serverUrl: '' });
-
-    // Update atom (will trigger debounced persistence, but we also save immediately below)
-    updateConfig({ environment: newEnv, serverUrl: '' });
-
-    // Save immediately so main process has correct config for auth
-    // (This bypasses debounce because auth needs the config right away)
-    try {
-      await window.electronAPI.invoke('sync:set-config', newConfig);
-    } catch (err) {
-      console.error('Failed to save sync config:', err);
-      setAuthError(`Failed to save config: ${err}`);
-      return;
-    }
-
-    // Switch Stytch environment (this will sign out the user)
-    if (!window.electronAPI?.stytch?.switchEnvironment) {
-      console.error('Stytch API not available - cannot switch environment');
-      setAuthError('Stytch API not available. Try restarting the app.');
-      return;
-    }
-
-    try {
-      await window.electronAPI.stytch.switchEnvironment(newEnv);
-    } catch (err) {
-      console.error('Failed to switch Stytch environment:', err);
-      setAuthError(`Failed to switch environment: ${err}`);
-    }
-  };
 
   const handleSignOut = async () => {
     if (!window.electronAPI?.stytch) return;
@@ -209,41 +162,6 @@ export function SyncPanel() {
         <h3 className="provider-panel-title text-xl font-semibold leading-tight mb-1.5 text-[var(--nim-text)]">Accounts</h3>
         <p className="provider-panel-description text-[13px] leading-relaxed text-[var(--nim-text-muted)]">Manage signed-in personal accounts and choose the one used for personal/mobile sync.</p>
       </div>
-
-      {/* Environment Toggle - Dev Only */}
-      {/*{isDevelopment && (*/}
-      {false && (
-        <div className="provider-panel-section py-4 mb-4 border-b border-[var(--nim-border)] last:border-b-0 last:mb-0 last:pb-0">
-          <h4 className="provider-panel-section-title text-base font-semibold mb-3 text-[var(--nim-text)]">Environment (Dev Only)</h4>
-          <div className="flex gap-2">
-            <button
-              onClick={() => handleEnvironmentSwitch('development')}
-              className={`flex-1 px-3 py-2 text-xs border border-nim rounded-md cursor-pointer ${
-                currentEnvironment === 'development'
-                  ? 'bg-nim-primary text-nim-on-primary font-semibold'
-                  : 'bg-nim-secondary text-nim-muted font-normal'
-              }`}
-            >
-              Development
-            </button>
-            <button
-              onClick={() => handleEnvironmentSwitch('production')}
-              className={`flex-1 px-3 py-2 text-xs border border-nim rounded-md cursor-pointer ${
-                currentEnvironment === 'production'
-                  ? 'bg-nim-primary text-nim-on-primary font-semibold'
-                  : 'bg-nim-secondary text-nim-muted font-normal'
-              }`}
-            >
-              Production
-            </button>
-          </div>
-          <p className="text-[11px] text-nim-faint mt-1.5 mb-0">
-            {currentEnvironment === 'development'
-              ? 'Using test Stytch + localhost:8790'
-              : 'Using live Stytch + sync.nimbalyst.com'}
-          </p>
-        </div>
-      )}
 
       {/* Account Section */}
       <div className="sync-account-section provider-panel-section py-4 mb-4 border-b border-[var(--nim-border)] last:border-b-0 last:mb-0 last:pb-0">
@@ -394,6 +312,8 @@ export function SyncPanel() {
           </div>
         )}
       </div>
+      <SyncServerSection />
+
       {/* Delete Account */}
       {stytchAuth.isAuthenticated && (
         <div className="sync-account-section provider-panel-section py-4 mb-4 border-b border-[var(--nim-border)] last:border-b-0 last:mb-0 last:pb-0">

@@ -10,7 +10,9 @@
  */
 
 import { atom } from 'jotai';
+import { store } from '@nimbalyst/runtime/store';
 import { atomFamily } from '../debug/atomFamilyRegistry';
+import { syncConfigAtom } from './appSettings';
 
 export interface ShareInfo {
   shareId: string;
@@ -113,10 +115,15 @@ export const removeSessionShareAtom = atom(null, (get, set, sessionId: string) =
   set(shareKeysAtom, nextKeys);
 });
 
+/** Where share pages are served: the self-hosted sync server when one is set. */
+export function getShareOrigin(): string {
+  return store.get(syncConfigAtom).customServerUrl ?? 'https://share.nimbalyst.com';
+}
+
 /**
  * Build the full share URL for a session, including the encryption key fragment if available.
  */
 export function buildShareUrl(shareId: string, encryptionKey?: string): string {
-  const baseUrl = `https://share.nimbalyst.com/share/${shareId}`;
+  const baseUrl = `${getShareOrigin()}/share/${shareId}`;
   return encryptionKey ? `${baseUrl}#key=${encryptionKey}` : baseUrl;
 }

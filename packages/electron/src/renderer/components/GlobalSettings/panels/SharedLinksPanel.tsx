@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { MaterialSymbol, copyToClipboard } from '@nimbalyst/runtime';
-import { buildShareUrl } from '../../../store/atoms/sessionShares';
+import { buildShareUrl, getShareOrigin } from '../../../store/atoms/sessionShares';
 import { useAtomValue } from 'jotai';
 import { personalAccountsAtom } from '../../../store/atoms/settingsDomains';
 
@@ -214,7 +214,7 @@ export const SharedLinksPanel: React.FC = () => {
                       Created by {accounts.find((account) => account.personalOrgId === share.owningPersonalOrgId)?.email ?? 'unknown account'}
                     </span>
                   )}
-                  <span className="truncate">share.nimbalyst.com/share/{share.shareId.slice(0, 8)}...</span>
+                  <span className="truncate">{new URL(getShareOrigin()).host}/share/{share.shareId.slice(0, 8)}...</span>
                   <span>{formatDate(share.createdAt)}</span>
                   <span>{formatSize(share.sizeBytes)}</span>
                   {formatExpiry(share.expiresAt) && (
