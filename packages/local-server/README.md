@@ -45,6 +45,10 @@ People cannot create their own account. The email address is only a login: it do
 - **Back up**: stop the server, then copy the data folder.
 - **Forgotten password**: set a new one on the admin page, or `pnpm --filter @nimbalyst/local-server start reset-password person@example.com` prints a new one.
 
+## Build your own server
+
+[spec.md](./spec.md) describes what the app expects from a server, so that another program can take the place of this one. Give it to whoever builds it, with the `spec` folder: the message types and a script that checks a running server.
+
 ## Limits
 
 - Use it on a private network only. There is no built-in HTTPS, so on plain `http://` passwords and pages can be read by anyone able to watch the network. Put an HTTPS reverse proxy in front if that matters.
