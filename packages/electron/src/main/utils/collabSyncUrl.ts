@@ -12,6 +12,10 @@
  * `tracker_create` with a description then looped on a localhost WS the
  * user wasn't running, burning retries forever. Anything that needs the
  * collab server URL in main MUST import from here -- do not re-derive.
+ *
+ * The persisted `sessionSync.serverUrl` is not trusted: a saved
+ * `was://sync.nimbalyst.com` failed every session refresh with
+ * ERR_UNKNOWN_URL_SCHEME while sync itself kept working on the derived URL.
  */
 
 import { getSessionSyncConfig } from './store';

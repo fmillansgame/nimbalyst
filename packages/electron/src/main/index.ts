@@ -139,7 +139,6 @@ import {
     shouldShowCommunityPopup,
     shouldShowRosettaWarning,
     dismissRosettaWarning,
-    getSessionSyncConfig,
     getTheme,
     hasCheckedClaudeCodeInstallation,
     incrementLaunchCount,
@@ -159,6 +158,7 @@ import {
     setOpenCodeModelCatalogCache,
     store
 } from './utils/store';
+import { getCollabSyncHttpUrl } from './utils/collabSyncUrl';
 import { getAIProviderOverridesWithWorktreeFallback } from './utils/aiSettingsMerge';
 import { refreshMcpAppConfigs, registerMCPConfigHandlers } from './ipc/MCPConfigHandlers';
 import { registerMcpSessionStatusHandlers } from './ipc/McpSessionStatusHandlers';
@@ -1671,14 +1671,7 @@ app.whenReady().then(ownerOnly('app initialisation', async () => {
         getOrgScopedJwt,
         getAccountId: getPersonalUserId,
         assetStore: getCollabAssetStore(),
-        getCollabHttpUrl: () => {
-            const config = getSessionSyncConfig();
-            const isDev = process.env.NODE_ENV !== 'production';
-            const env = isDev ? config?.environment : undefined;
-            return env === 'development'
-                ? 'http://localhost:8790'
-                : 'https://sync.nimbalyst.com';
-        },
+        getCollabHttpUrl: getCollabSyncHttpUrl,
     });
 
     // Show splash screen immediately so the user sees something while we initialize

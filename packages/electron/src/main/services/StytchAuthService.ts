@@ -27,6 +27,7 @@ import type { PersonalJwt, PersonalMemberId } from '@nimbalyst/runtime';
 import { STYTCH_CONFIG } from '@nimbalyst/runtime/config/stytch';
 import { asPersonalJwt, asPersonalMemberId } from '@nimbalyst/runtime/auth/jwtScopes';
 import { clearOrgWalkPreferences, getSessionSyncConfig, setSessionSyncConfig } from '../utils/store';
+import { getCollabSyncHttpUrl } from '../utils/collabSyncUrl';
 import { AnalyticsService } from './analytics/AnalyticsService';
 import { reconcilePersonalUserId } from './auth/personalUserIdReconcile';
 import { describeTransportError, isTransportError, type PersonalRefreshFailureReason } from './auth/personalJwtFailure';
@@ -1424,7 +1425,7 @@ export async function refreshPersonalSessionForAccountDetailed(
   personalOrgId: string,
 ): Promise<AccountRefreshOutcome<PersonalJwt>> {
   if (personalOrgId === syncAccountId) {
-    const outcome = await refreshPersonalSessionDetailed(getSyncServerUrl());
+    const outcome = await refreshPersonalSessionDetailed(getCollabSyncHttpUrl());
     if (!outcome.ok) return outcome;
     const jwt = getPersonalSessionJwt();
     return jwt ? { ok: true, jwt } : { ok: false, reason: 'auth' };
@@ -1678,7 +1679,7 @@ export async function deleteAccount(personalOrgId?: string, serverUrl?: string):
     return { success: false, error: 'Not authenticated' };
   }
 
-  const syncServerUrl = serverUrl || getSyncServerUrl();
+  const syncServerUrl = serverUrl || getCollabSyncHttpUrl();
   if (!syncServerUrl) {
     return { success: false, error: 'No server URL configured' };
   }
@@ -1759,7 +1760,7 @@ async function doRefreshSession(serverUrl?: string): Promise<boolean> {
   }
 
   // Determine server URL - always resolves to a valid URL
-  const syncServerUrl = serverUrl || getSyncServerUrl();
+  const syncServerUrl = serverUrl || getCollabSyncHttpUrl();
 
   // Convert ws:// to http:// for API calls
   const httpUrl = syncServerUrl
@@ -1977,7 +1978,7 @@ async function doRefreshSessionForAccount(personalOrgId: string): Promise<Accoun
     return { ok: false, reason: 'no-session' };
   }
 
-  const syncServerUrl = getSyncServerUrl();
+  const syncServerUrl = getCollabSyncHttpUrl();
   const httpUrl = syncServerUrl
     .replace(/^ws:/, 'http:')
     .replace(/^wss:/, 'https:')
@@ -2033,27 +2034,6 @@ async function doRefreshSessionForAccount(personalOrgId: string): Promise<Accoun
   } catch (error) {
     return classifyAccountRefreshFailure(error, personalOrgId);
   }
-}
-
-const PRODUCTION_SYNC_URL = 'https://sync.nimbalyst.com';
-const DEVELOPMENT_SYNC_URL = 'http://localhost:8790';
-
-/**
- * Get the sync server URL from the environment, like the sync connection and
- * sign-in do. The persisted `serverUrl` is not trusted: a saved
- * `was://sync.nimbalyst.com` failed every refresh with ERR_UNKNOWN_URL_SCHEME
- * while sync itself kept working on the derived URL.
- */
-export function resolveSyncServerUrl(
-  config: { environment?: string } | null | undefined,
-  isDev: boolean,
-): string {
-  const env = isDev ? config?.environment : undefined;
-  return env === 'development' ? DEVELOPMENT_SYNC_URL : PRODUCTION_SYNC_URL;
-}
-
-function getSyncServerUrl(): string {
-  return resolveSyncServerUrl(getSessionSyncConfig(), process.env.NODE_ENV !== 'production');
 }
 
 /**

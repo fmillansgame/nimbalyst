@@ -13,6 +13,7 @@ import type { DeviceInfo } from '@nimbalyst/runtime/sync';
 import * as syncModule from '@nimbalyst/runtime/sync';
 import { deriveEncryptionKey, personalSyncEncryptionSalt } from '@nimbalyst/runtime/sync';
 import { getSessionSyncConfig, setSessionSyncConfig, getReleaseChannel, getAlphaFeatures, getPreferredAgentLanguage, getAttachmentStagingConfig, type SessionSyncConfig } from '../utils/store';
+import { getCollabSyncWsUrl } from '../utils/collabSyncUrl';
 import { logger } from '../utils/logger';
 import { getCredentials } from './CredentialService';
 import { getStytchUserId, isAuthenticated, getPersonalOrgId, getPersonalUserId, resolvePersonalUserId, getPersonalSessionJwt, refreshPersonalSessionDetailed } from './StytchAuthService';
@@ -281,23 +282,10 @@ export async function initializeSync(baseStore: SessionStore): Promise<SessionSt
   // Initialize sleep prevention mode from persisted config
   setSleepPreventionMode(resolvePreventSleepMode(config));
 
-  // Determine server URL based on environment setting
-  const PRODUCTION_SYNC_URL = 'wss://sync.nimbalyst.com';
-  const DEVELOPMENT_SYNC_URL = 'ws://localhost:8790';
-
-  // Only honor the environment config in dev builds - production builds always use production sync
-  const isDevelopmentBuild = process.env.NODE_ENV !== 'production';
-  const effectiveEnvironment = isDevelopmentBuild ? config.environment : undefined;
-
-  // Derive server URL from environment - don't rely on persisted serverUrl as it may be stale
-  // (e.g., user switched from dev to production but old localhost URL was persisted)
-  let serverUrl: string;
-  if (effectiveEnvironment === 'development') {
-    serverUrl = DEVELOPMENT_SYNC_URL;
-  } else {
-    serverUrl = PRODUCTION_SYNC_URL;
-  }
-  logger.main.info(`[SyncManager] isDevelopmentBuild=${isDevelopmentBuild}, effectiveEnvironment=${effectiveEnvironment}, serverUrl=${serverUrl}`);
+  // Derived, never the persisted serverUrl: that one may be stale (e.g. an old
+  // localhost URL left behind after switching from dev to production).
+  const serverUrl = getCollabSyncWsUrl();
+  logger.main.info(`[SyncManager] serverUrl=${serverUrl}`);
 
   // Require Stytch authentication for sync
   const authenticated = isAuthenticated();
@@ -800,12 +788,8 @@ export function getPersonalDocSyncConfig(): {
     : getPersonalUserId();
   if (!personalOrgId || !personalMemberId) return null;
 
-  const isDev = process.env.NODE_ENV !== 'production';
-  const env = isDev ? state.config.environment : undefined;
-  const serverUrl = env === 'development' ? 'ws://localhost:8790' : 'wss://sync.nimbalyst.com';
-
   return {
-    serverUrl,
+    serverUrl: getCollabSyncWsUrl(),
     orgId: personalOrgId,
     personalMemberId,
     encryptionKeyRaw: state.encryptionKey,

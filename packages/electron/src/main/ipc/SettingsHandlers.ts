@@ -49,6 +49,7 @@ import {
     setAgentWorkflowSourceSettings, setAgentWorkflowExportSettings,
 } from '../utils/store';
 import { getEnhancedPath } from '../services/shellEnvironment';
+import { getCollabSyncHttpUrl } from '../utils/collabSyncUrl';
 import { logger } from '../utils/logger';
 import { getSettingsService, isSettingKey } from '../services/SettingsService';
 import { assertRendererMayWriteSetting } from '../../shared/settings/keys';
@@ -1407,25 +1408,8 @@ export function registerSettingsHandlers() {
         ensureStytchInitialized();
         rememberSignInWindow(event);
         const options = parseAuthFlowOptions(rawOptions, 'sign-in');
-        // Get the sync server URL from settings
-        const syncConfig = getSessionSyncConfig();
-        const isDev = process.env.NODE_ENV !== 'production';
-
-        // Only honor environment config in dev builds - production builds always use production
-        const effectiveEnvironment = isDev ? syncConfig?.environment : undefined;
-
-        // Derive server URL from environment - don't rely on persisted serverUrl
-        let serverUrl: string;
-        if (effectiveEnvironment === 'development') {
-            serverUrl = 'ws://localhost:8790';
-        } else {
-            // Production is the default (for both prod builds and when not explicitly set in dev)
-            serverUrl = 'wss://sync.nimbalyst.com';
-        }
-
-        // Convert WebSocket URLs to HTTP: wss:// -> https://, ws:// -> http://
-        const httpUrl = serverUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:');
-        logger.main.info('[stytch:sign-in-google] Auth URL:', httpUrl, 'effectiveEnvironment:', effectiveEnvironment);
+        const httpUrl = getCollabSyncHttpUrl();
+        logger.main.info('[stytch:sign-in-google] Auth URL:', httpUrl);
         return StytchAuth.signInWithGoogle(httpUrl, options);
     });
 
@@ -1437,25 +1421,8 @@ export function registerSettingsHandlers() {
         }
         rememberSignInWindow(event);
         const options = parseAuthFlowOptions(rawOptions, 'sign-in');
-        // Get the sync server URL from settings
-        const syncConfig = getSessionSyncConfig();
-        const isDev = process.env.NODE_ENV !== 'production';
-
-        // Only honor environment config in dev builds - production builds always use production
-        const effectiveEnvironment = isDev ? syncConfig?.environment : undefined;
-
-        // Derive server URL from environment - don't rely on persisted serverUrl
-        let serverUrl: string;
-        if (effectiveEnvironment === 'development') {
-            serverUrl = 'ws://localhost:8790';
-        } else {
-            // Production is the default (for both prod builds and when not explicitly set in dev)
-            serverUrl = 'wss://sync.nimbalyst.com';
-        }
-
-        // Convert WebSocket URLs to HTTP: wss:// -> https://, ws:// -> http://
-        const httpUrl = serverUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:');
-        logger.main.info('[stytch:send-magic-link] Sending to:', httpUrl, 'effectiveEnvironment:', effectiveEnvironment);
+        const httpUrl = getCollabSyncHttpUrl();
+        logger.main.info('[stytch:send-magic-link] Sending to:', httpUrl);
         return StytchAuth.sendMagicLink(email, httpUrl, options);
     });
 
@@ -1518,17 +1485,7 @@ export function registerSettingsHandlers() {
     // Delete account and all associated data
     safeHandle('stytch:delete-account', async (_event, personalOrgId?: string) => {
         ensureStytchInitialized();
-        // Derive server URL same as other Stytch handlers
-        const syncConfig = getSessionSyncConfig();
-        const isDev = process.env.NODE_ENV !== 'production';
-        const effectiveEnvironment = isDev ? syncConfig?.environment : undefined;
-        let serverUrl: string;
-        if (effectiveEnvironment === 'development') {
-            serverUrl = 'ws://localhost:8790';
-        } else {
-            serverUrl = 'wss://sync.nimbalyst.com';
-        }
-        return StytchAuth.deleteAccount(personalOrgId, serverUrl);
+        return StytchAuth.deleteAccount(personalOrgId, getCollabSyncHttpUrl());
     });
 
     // Get session JWT for server authentication

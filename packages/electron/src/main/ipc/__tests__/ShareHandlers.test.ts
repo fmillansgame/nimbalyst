@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { fetchMock, accountState } = vi.hoisted(() => ({
+const { fetchMock, accountState, syncConfig } = vi.hoisted(() => ({
   fetchMock: vi.fn(),
+  syncConfig: { current: undefined as { environment?: string } | undefined },
   accountState: { includeBound: false },
 }));
 
@@ -68,6 +69,7 @@ vi.mock('../../services/TeamService', () => ({
 
 vi.mock('../../utils/store', () => ({
   store: { get: vi.fn(() => undefined), set: vi.fn() },
+  getSessionSyncConfig: () => syncConfig.current,
 }));
 
 import {
@@ -94,6 +96,14 @@ describe('ShareHandlers share:list dedup', () => {
 
   afterEach(() => {
     invalidateShareListCache();
+    syncConfig.current = undefined;
+  });
+
+  it('sends the account token to the sync server the account signed in to', async () => {
+    syncConfig.current = { environment: 'development' };
+    await getShareList();
+
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual(['http://localhost:8790/shares']);
   });
 
   it('collapses N concurrent share:list calls into a single GET /shares', async () => {

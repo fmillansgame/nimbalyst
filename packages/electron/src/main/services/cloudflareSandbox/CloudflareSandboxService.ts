@@ -109,6 +109,7 @@ import {
   getPersonalUserId,
 } from "../StytchAuthService";
 import { getSyncProvider } from "../SyncManager";
+import { getCollabSyncHttpUrl } from "../../utils/collabSyncUrl";
 import { getSessionSyncConfig } from "../../utils/store";
 import { logger } from "../../utils/logger";
 import { resolveWranglerModulePath, runWrangler } from "./wranglerCli";
@@ -974,16 +975,7 @@ export function createDefaultNodeEnvironment(): SandboxNodeEnvironment {
     });
 
   const environment: SandboxNodeEnvironment = {
-    syncServerUrl() {
-      // Mirrors SyncManager's own derivation. Production builds always talk to
-      // production regardless of what a stale config says.
-      const config = getSessionSyncConfig();
-      const isDevelopmentBuild = process.env.NODE_ENV !== "production";
-      const environment = isDevelopmentBuild ? config?.environment : undefined;
-      return environment === "development"
-        ? "http://localhost:8790"
-        : "https://sync.nimbalyst.com";
-    },
+    syncServerUrl: getCollabSyncHttpUrl,
 
     personalIdentity() {
       const config = getSessionSyncConfig();

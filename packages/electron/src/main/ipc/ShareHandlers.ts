@@ -17,10 +17,10 @@ import {
   refreshPersonalSessionForAccount,
 } from '../services/StytchAuthService';
 import { findTeamForWorkspace } from '../services/TeamService';
+import { getCollabSyncHttpUrl } from '../utils/collabSyncUrl';
 import { store } from '../utils/store';
 import { createTtlCache } from '../utils/asyncCache';
 
-const SHARE_SERVER_URL = 'https://sync.nimbalyst.com';
 const DEFAULT_SHARE_EXPIRATION_DAYS = 7;
 const SHARE_METADATA_FILE = 'share-metadata.enc';
 
@@ -330,7 +330,7 @@ async function listSharesUncached(): Promise<ShareListResult> {
     const results = await Promise.allSettled(signedInAccounts.map(async (account) => {
       const jwt = await getValidJwt(account.personalOrgId);
       if (!jwt) return [];
-      const response = await net.fetch(`${SHARE_SERVER_URL}/shares`, {
+      const response = await net.fetch(`${getCollabSyncHttpUrl()}/shares`, {
         method: 'GET',
         headers: { 'Authorization': `Bearer ${jwt}` },
       });
@@ -436,7 +436,7 @@ export function registerShareHandlers() {
         return { success: false, error: 'sessionId is required' };
       }
 
-      const serverUrl = SHARE_SERVER_URL;
+      const serverUrl = getCollabSyncHttpUrl();
 
       try {
         // Load session and generate HTML (same pattern as ExportHandlers)
@@ -586,7 +586,7 @@ export function registerShareHandlers() {
         return { success: false, error: 'Not signed in' };
       }
 
-      const serverUrl = SHARE_SERVER_URL;
+      const serverUrl = getCollabSyncHttpUrl();
 
       try {
         const response = await net.fetch(`${serverUrl}/share/${shareId}`, {
@@ -656,7 +656,7 @@ export function registerShareHandlers() {
         return { success: false, error: 'No signed-in account is available for this share.' };
       }
 
-      const serverUrl = SHARE_SERVER_URL;
+      const serverUrl = getCollabSyncHttpUrl();
 
       try {
         // Read file content
