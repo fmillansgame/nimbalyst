@@ -1,6 +1,6 @@
 import type { Auth, Identity } from './auth.ts';
 import { type Connections, CLOSE_REMOVED_FROM_TEAM } from './connections.ts';
-import { type MemberRow, type OrgRow, type ProjectRow, type Store, type UserRow, isAdmin, newId } from './store.ts';
+import { type MemberRow, type ProjectRow, type Store, type UserRow, isAdmin, newId } from './store.ts';
 import { DEFAULT_SETTINGS } from './teamRoom.ts';
 
 export class HttpError extends Error {
@@ -61,16 +61,12 @@ export class TeamApi {
     };
 
     switch (`${method} ${section ?? ''}`) {
-      case 'PUT ': {
+      case 'PUT ':
         adminOnly();
-        const name = requiredText(body, 'name');
-        this.store.run('UPDATE orgs SET name = ? WHERE id = ?', name, orgId);
-        return { orgId, name };
-      }
+        return { orgId, name: this.renameOrg(orgId, body.name) };
       case 'DELETE ':
         adminOnly();
-        this.store.run('DELETE FROM orgs WHERE id = ?', orgId);
-        this.connections.closeWhere((c) => c.orgId === orgId, CLOSE_REMOVED_FROM_TEAM);
+        this.deleteOrg(orgId);
         return { deleted: true };
       case 'GET members':
         return {
@@ -97,7 +93,8 @@ export class TeamApi {
         return { projects: this.projects(orgId) };
       case 'POST projects':
         adminOnly();
-        return this.addProject(orgId, body, false);
+        // An organization made on the admin page starts without a project.
+        return this.addProject(orgId, body, this.store.projects(orgId).length === 0);
       case 'PUT project-identity':
       case 'DELETE project-identity':
         adminOnly();
@@ -133,19 +130,63 @@ export class TeamApi {
     }
   }
 
+  /** Delete one's own account. Refused while it is the only admin of an organization that has other members. */
   deleteAccount(identity: Identity): object {
-    if (identity.orgId !== identity.user.personal_org_id) throw new HttpError(403, 'Use a personal session');
-    this.deleteUser(identity.user);
+    const { user } = identity;
+    if (identity.orgId !== user.personal_org_id) throw new HttpError(403, 'Use a personal session');
+    const memberships = this.membershipsOf(user);
+    this.store.transaction(() => {
+      for (const membership of memberships) {
+        const others = this.store.members(membership.org_id).filter((row) => row.active && row.id !== membership.id);
+        if (membership.active && others.length > 0) this.assertAnotherAdmin(membership);
+        this.store.run('DELETE FROM members WHERE id = ?', membership.id);
+        if (membership.active && others.length === 0) this.store.run('DELETE FROM orgs WHERE id = ?', membership.org_id);
+      }
+      this.store.run('DELETE FROM users WHERE id = ?', user.id);
+    });
+    const ids = new Set(memberships.map((membership) => membership.id));
+    this.connections.closeWhere((c) => ids.has(c.memberId), CLOSE_REMOVED_FROM_TEAM);
     return { deleted: true };
   }
 
-  /** The organizations that `deleteUser` would delete along with the account. */
-  organizationsOnlyUsedBy(user: UserRow): OrgRow[] {
-    return this.store.all(
-      `SELECT * FROM orgs WHERE id IN (SELECT org_id FROM members WHERE email = ? AND active = 1)
-        AND id NOT IN (SELECT org_id FROM members WHERE email <> ? AND active = 1)`,
-      user.email, user.email,
-    );
+  // The methods below also serve the admin page. It can always repair an organization,
+  // so unlike the app it may leave one without an admin or without anyone.
+
+  /** Delete an account but keep its organizations and their pages. */
+  deleteUser(user: UserRow): void {
+    const memberships = this.membershipsOf(user);
+    this.store.run('DELETE FROM users WHERE id = ?', user.id);
+    for (const membership of memberships) this.dropMember(membership);
+  }
+
+  createOrg(requestedName: unknown): string {
+    const name = requiredText({ name: requestedName }, 'name');
+    this.store.run('INSERT INTO orgs VALUES (?, ?, ?, ?, NULL)', newId('organization'), name, 'admin-page', Date.now());
+    return name;
+  }
+
+  renameOrg(orgId: string, requestedName: unknown): string {
+    const name = requiredText({ name: requestedName }, 'name');
+    this.store.run('UPDATE orgs SET name = ? WHERE id = ?', name, orgId);
+    return name;
+  }
+
+  deleteOrg(orgId: string): void {
+    this.store.run('DELETE FROM orgs WHERE id = ?', orgId);
+    this.connections.closeWhere((c) => c.orgId === orgId, CLOSE_REMOVED_FROM_TEAM);
+  }
+
+  setRole(member: MemberRow, requestedRole: unknown): string {
+    const role = requiredRole(requestedRole);
+    this.store.run('UPDATE members SET role = ? WHERE id = ?', role, member.id);
+    this.connections.broadcast(member.org_id, null, { type: 'memberRoleChanged', userId: member.id, role });
+    return role;
+  }
+
+  dropMember(member: MemberRow): void {
+    this.store.run('DELETE FROM members WHERE id = ?', member.id);
+    this.connections.closeWhere((c) => c.orgId === member.org_id && c.memberId === member.id, CLOSE_REMOVED_FROM_TEAM);
+    this.connections.broadcast(member.org_id, null, { type: 'memberRemoved', userId: member.id });
   }
 
   /** Put someone straight into an organization, accepting any invitation they had. */
@@ -159,20 +200,8 @@ export class TeamApi {
     this.connections.broadcast(orgId, null, { type: 'memberAdded', member: { userId: id, role, email } });
   }
 
-  /** Delete an account. Refused while it is the only admin of an organization that has other members. */
-  deleteUser(user: UserRow): void {
-    const memberships = this.store.all<MemberRow>('SELECT * FROM members WHERE email = ?', user.email);
-    this.store.transaction(() => {
-      for (const membership of memberships) {
-        const others = this.store.members(membership.org_id).filter((row) => row.active && row.id !== membership.id);
-        if (membership.active && others.length > 0) this.assertAnotherAdmin(membership);
-        this.store.run('DELETE FROM members WHERE id = ?', membership.id);
-        if (membership.active && others.length === 0) this.store.run('DELETE FROM orgs WHERE id = ?', membership.org_id);
-      }
-      this.store.run('DELETE FROM users WHERE id = ?', user.id);
-    });
-    const ids = new Set(memberships.map((membership) => membership.id));
-    this.connections.closeWhere((c) => ids.has(c.memberId), CLOSE_REMOVED_FROM_TEAM);
+  private membershipsOf(user: UserRow): MemberRow[] {
+    return this.store.all('SELECT * FROM members WHERE email = ?', user.email);
   }
 
   private list({ user }: Identity): object {
@@ -255,17 +284,14 @@ export class TeamApi {
   private changeRole(orgId: string, memberId: string | undefined, role: string): object {
     const member = this.requireMember(orgId, memberId);
     if (!['owner', 'admin'].includes(role)) this.assertAnotherAdmin(member);
-    this.store.run('UPDATE members SET role = ? WHERE id = ?', role, member.id);
-    this.connections.broadcast(orgId, null, { type: 'memberRoleChanged', userId: member.id, role });
+    this.setRole(member, role);
     return { success: true };
   }
 
   private removeMember(orgId: string, memberId: string | undefined): object {
     const member = this.requireMember(orgId, memberId);
     this.assertAnotherAdmin(member);
-    this.store.run('DELETE FROM members WHERE id = ?', member.id);
-    this.connections.closeWhere((c) => c.orgId === orgId && c.memberId === member.id, CLOSE_REMOVED_FROM_TEAM);
-    this.connections.broadcast(orgId, null, { type: 'memberRemoved', userId: member.id });
+    this.dropMember(member);
     return { success: true };
   }
 

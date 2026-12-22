@@ -30,7 +30,7 @@ if (positionals[0] === 'reset-password') {
     : [values.host];
   console.log(`Nimbalyst local server is running. Data: ${dataDir}`);
   for (const host of hosts) console.log(`  http://${host}:${server.port}`);
-  console.log(`Manage users: http://${hosts.at(-1)}:${server.port}/admin`
+  console.log(`Manage users and organizations: http://${hosts.at(-1)}:${server.port}/admin`
     + (adminPassword === DEFAULT_ADMIN_PASSWORD ? ` (password: ${DEFAULT_ADMIN_PASSWORD})` : ''));
 
   const stop = () => { void server.close().then(() => process.exit(0)); };

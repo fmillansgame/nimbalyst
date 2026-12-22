@@ -26,6 +26,9 @@ body{font:16px/1.5 system-ui,sans-serif;max-width:${wide ? '64rem' : '24rem'};ma
 label{display:block;margin:.75rem 0;max-width:24rem}
 input,select{box-sizing:border-box;padding:.5rem;font:inherit}
 label input,label select{display:block;width:100%}
+fieldset{max-width:24rem;box-sizing:border-box;border:1px solid #8886}
+.check{margin:.25rem 0}
+.check input{display:inline-block;width:auto;margin-right:.5rem}
 button{padding:.5rem 1rem;font:inherit}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;vertical-align:top;padding:.5rem;border-bottom:1px solid #8886}

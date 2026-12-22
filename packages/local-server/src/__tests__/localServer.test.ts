@@ -258,24 +258,70 @@ describe('user administration', () => {
     expect(refresh.status).toBe(401);
   });
 
-  it('deletes a user only once confirmed, and never the last admin of others', async () => {
-    const { alice, bob, b } = await teamOfTwo();
-    await api('POST', '/teams', bob.jwt, { name: 'Bob <solo>' });
+  it('deletes a user only once confirmed, and keeps their organization', async () => {
+    const { a, bob, b, orgId } = await teamOfTwo();
+    await api('POST', '/teams', bob.jwt, { name: 'Solo' });
     const socket = rawSocket(b, 'team');
     await socket.opened;
     const admin = await openAdmin();
-    const { html } = await admin('');
-    expect((await admin('/users/delete', { user: userId(html, alice.email), confirmed: 'yes' })).status).toBe(409);
-
-    const user = userId(html, bob.email);
-    const confirmation = (await admin('/users/delete', { user })).html;
-    expect(confirmation).toContain('Bob &#60;solo&#62;');
-    expect(confirmation).not.toContain('Studio');
+    const user = userId((await admin('')).html, bob.email);
+    await admin('/users/delete', { user });
     expect((await api('GET', '/teams', bob.jwt)).status).toBe(200);
 
-    expect((await admin('/users/delete', { user, confirmed: 'yes' })).status).toBe(200);
+    const { html } = await admin('/users/delete', { user, confirmed: 'yes' });
+    expect(html).toContain('value="Solo"');
     expect((await api('GET', '/teams', bob.jwt)).status).toBe(401);
     await eventually(() => expect(socket.closeCode()).toBe(4002));
+    expect((await api('GET', `/teams/${orgId}/members`, a.jwt)).data.members).toHaveLength(1);
+  });
+
+  const orgIdOf = (html: string, name: string) =>
+    new RegExp(`name="organization" value="([^"]+)"><input name="name"[^>]*value="${name}"`).exec(html)![1];
+
+  it('puts one person in several organizations, each with its own role', async () => {
+    const admin = await openAdmin();
+    expect((await admin('/organizations/add', { name: ' ' })).status).toBe(400);
+    await admin('/organizations/add', { name: 'Sales' });
+    const { html } = await admin('/organizations/add', { name: 'R&D' });
+    const sales = orgIdOf(html, 'Sales');
+    const research = orgIdOf(html, 'R&#38;D');
+    const ana = await register('ana@example.test');
+    const user = userId((await admin('')).html, ana.email);
+    await admin('/users/organization', { user, organization: sales, role: 'viewer' });
+    await admin('/users/organization', { user, organization: research, role: 'admin' });
+    expect((await api('GET', '/teams', ana.jwt)).data.teams).toMatchObject([
+      { name: 'Sales', role: 'viewer', membershipType: 'active_member', projects: [] },
+      { name: 'R&D', role: 'admin', membershipType: 'active_member', projects: [] },
+    ]);
+
+    // The app links a folder later. That first project is the one its "relink" button changes.
+    const inResearch = await enter(ana, research);
+    await api('POST', `/teams/${research}/projects`, inResearch.jwt, { name: 'Lab', gitRemoteHash: 'old' });
+    await api('PUT', `/teams/${research}/project-identity`, inResearch.jwt, { gitRemoteHash: 'new' });
+    expect((await api('GET', `/teams/${research}/projects`, inResearch.jwt)).data.projects).toMatchObject([{ gitRemoteHash: 'new' }]);
+  });
+
+  it('changes a role, removes a member, and renames and deletes an organization', async () => {
+    const { a, b, alice, orgId } = await teamOfTwo();
+    await (await openTeam(a)).registerDocument('notes', 'Notes', 'markdown');
+    const socketB = rawSocket(b, 'team');
+    const socketA = rawSocket(a, 'team');
+    await Promise.all([socketA.opened, socketB.opened]);
+    const admin = await openAdmin();
+
+    expect((await admin('/members/role', { member: b.memberId, role: 'guest' })).status).toBe(400);
+    await admin('/members/role', { member: b.memberId, role: 'admin' });
+    expect((await api('GET', `/teams/${orgId}/members`, b.jwt)).data.callerRole).toBe('admin');
+    await admin('/members/remove', { member: b.memberId });
+    await eventually(() => expect(socketB.closeCode()).toBe(4002));
+
+    await admin('/organizations/rename', { organization: orgId, name: 'Design' });
+    expect((await api('GET', '/teams', alice.jwt)).data.teams).toMatchObject([{ name: 'Design' }]);
+    expect((await admin('/organizations/delete', { organization: orgId })).html).toContain('pages are deleted (1)');
+    expect((await api('GET', '/teams', alice.jwt)).data.teams).toHaveLength(1);
+    await admin('/organizations/delete', { organization: orgId, confirmed: 'yes' });
+    expect((await api('GET', '/teams', alice.jwt)).data.teams).toEqual([]);
+    await eventually(() => expect(socketA.closeCode()).toBe(4002));
   });
 });
 

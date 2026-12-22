@@ -15,12 +15,14 @@ export interface AdminRequest {
 }
 
 const alert = (message?: string): string => (message ? `<p role="alert">${escapeHtml(message)}</p>` : '');
-const options = (entries: Array<[value: string, label: string]>): string =>
-  entries.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join('');
-const roleSelect = `<select name="role" aria-label="Role">${options(['member', ...ROLES.filter((role) => role !== 'member')]
-  .map((role) => [role, role]))}</select>`;
+const options = (entries: Array<[value: string, label: string]>, selected?: string): string =>
+  entries.map(([value, label]) =>
+    `<option value="${escapeHtml(value)}"${value === selected ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('');
+const roleSelect = (selected = 'member'): string =>
+  `<select name="role" aria-label="Role">${options(ROLES.map((role) => [role, role]), selected)}</select>`;
+const hidden = (name: string, value: string): string => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
 
-/** Plain HTML forms with which the person running the server manages its accounts. */
+/** Plain HTML forms with which the person running the server manages accounts and organizations. */
 export class AdminPage {
   private readonly store: Store;
   private readonly auth: Auth;
@@ -69,9 +71,37 @@ export class AdminPage {
         }
         case 'POST /admin/users/delete': {
           const user = this.requireUser(form);
-          if (form.get('confirmed') !== 'yes') return this.sendDeleteConfirmation(response, user);
+          if (form.get('confirmed') !== 'yes') {
+            return this.sendConfirmation(response, request.path, hidden('user', user.id), user.email,
+              'The account will be deleted. Its organizations and their pages stay.');
+          }
           this.teamApi.deleteUser(user);
           return this.sendUsers(response, 200, `${user.email} was deleted.`);
+        }
+        case 'POST /admin/organizations/add':
+          return this.sendUsers(response, 200, `${this.teamApi.createOrg(form.get('name'))} was created.`);
+        case 'POST /admin/organizations/rename': {
+          const org = this.requireOrg(form);
+          return this.sendUsers(response, 200, `${org.name} is now called ${this.teamApi.renameOrg(org.id, form.get('name'))}.`);
+        }
+        case 'POST /admin/organizations/delete': {
+          const org = this.requireOrg(form);
+          if (form.get('confirmed') !== 'yes') {
+            const { pages } = this.store.get<{ pages: number }>('SELECT COUNT(*) AS pages FROM documents WHERE org_id = ?', org.id)!;
+            return this.sendConfirmation(response, request.path, hidden('organization', org.id), org.name,
+              `Everyone loses access and its shared pages are deleted (${pages}). The accounts stay.`);
+          }
+          this.teamApi.deleteOrg(org.id);
+          return this.sendUsers(response, 200, `${org.name} was deleted.`);
+        }
+        case 'POST /admin/members/role': {
+          const member = this.requireMember(form);
+          return this.sendUsers(response, 200, `${member.email} is now ${this.teamApi.setRole(member, form.get('role'))}.`);
+        }
+        case 'POST /admin/members/remove': {
+          const member = this.requireMember(form);
+          this.teamApi.dropMember(member);
+          return this.sendUsers(response, 200, `${member.email} was removed from the organization.`);
         }
       }
     } catch (error) {
@@ -84,9 +114,9 @@ export class AdminPage {
 
   private async addUser(form: URLSearchParams): Promise<string> {
     // Checked first, so a bad choice does not leave a half-configured account behind.
-    const org = form.get('organization') ? this.requireOrg(form) : null;
+    const orgs = form.getAll('organization').map((id) => this.requireOrg(id));
     const { user, password } = await this.auth.createUser(form.get('email') ?? '', form.get('password') ?? '');
-    if (org) this.teamApi.addMember(org.id, user.email, form.get('role'));
+    for (const org of orgs) this.teamApi.addMember(org.id, user.email, form.get('role'));
     return `${user.email} was added. Password: ${password}`;
   }
 
@@ -96,10 +126,16 @@ export class AdminPage {
     return user;
   }
 
-  private requireOrg(form: URLSearchParams): OrgRow {
-    const org = this.store.org(form.get('organization') ?? '');
-    if (!org) throw new HttpError(404, 'Choose an organization');
+  private requireOrg(from: URLSearchParams | string): OrgRow {
+    const org = this.store.org(typeof from === 'string' ? from : from.get('organization') ?? '');
+    if (!org) throw new HttpError(404, 'This organization no longer exists');
     return org;
+  }
+
+  private requireMember(form: URLSearchParams): MemberRow {
+    const member = this.store.get<MemberRow>('SELECT * FROM members WHERE id = ?', form.get('member') ?? '');
+    if (!member) throw new HttpError(404, 'This person is no longer in the organization');
+    return member;
   }
 
   private sendSignIn(response: ServerResponse, status: number, error?: string): void {
@@ -109,43 +145,62 @@ export class AdminPage {
 <button>Sign in</button></form>`, "'self'");
   }
 
-  private sendDeleteConfirmation(response: ServerResponse, user: UserRow): void {
-    const lost = this.teamApi.organizationsOnlyUsedBy(user);
-    sendPage(response, 200, `<h1>Delete ${escapeHtml(user.email)}?</h1>
-<p>This cannot be undone.</p>
-${lost.length ? `<p role="alert">Nobody else is in these organizations. They will be deleted with all their pages: ${
-    escapeHtml(lost.map((org) => org.name).join(', '))}</p>` : ''}
-<form method="post" action="/admin/users/delete"><input type="hidden" name="user" value="${escapeHtml(user.id)}">
-<input type="hidden" name="confirmed" value="yes"><button>Delete</button> <a href="/admin">Cancel</a></form>`, "'self'");
+  private sendConfirmation(response: ServerResponse, action: string, target: string, name: string, consequence: string): void {
+    sendPage(response, 200, `<h1>Delete ${escapeHtml(name)}?</h1>
+<p>${escapeHtml(consequence)} This cannot be undone.</p>
+<form method="post" action="${action}">${target}${hidden('confirmed', 'yes')}<button>Delete</button> <a href="/admin">Cancel</a></form>`, "'self'");
   }
 
   private sendUsers(response: ServerResponse, status: number, notice?: string, error?: string): void {
     const users = this.store.all<UserRow>('SELECT * FROM users ORDER BY email');
     const orgs = this.store.all<OrgRow>('SELECT * FROM orgs ORDER BY name');
-    const orgOptions = options(orgs.map((org) => [org.id, org.name]));
     const orgNames = new Map(orgs.map((org) => [org.id, org.name]));
     const passwordInput = `<input name="password" autocomplete="off" minlength="${MIN_PASSWORD_LENGTH}" placeholder="Empty: generate one" aria-label="New password">`;
 
     const rows = users.map((user) => {
-      const id = `<input type="hidden" name="user" value="${escapeHtml(user.id)}">`;
-      const memberships = this.store.all<MemberRow>('SELECT * FROM members WHERE email = ? ORDER BY created_at', user.email)
-        .map((member) => `${orgNames.get(member.org_id)} (${member.role}${member.active ? '' : ', invited'})`);
-      return `<tr><td>${escapeHtml(user.email)}</td><td>${escapeHtml(memberships.join(', ')) || 'None'}</td><td>
+      const id = hidden('user', user.id);
+      const memberships = this.store.all<MemberRow>('SELECT * FROM members WHERE email = ? ORDER BY created_at', user.email);
+      const active = new Set(memberships.filter((member) => member.active).map((member) => member.org_id));
+      const joinable = orgs.filter((org) => !active.has(org.id));
+      const labels = memberships.map((member) => `${orgNames.get(member.org_id)} (${member.role}${member.active ? '' : ', invited'})`);
+      return `<tr><td>${escapeHtml(user.email)}</td><td>${labels.map(escapeHtml).join('<br>') || 'None'}</td><td>
 <form method="post" action="/admin/users/password">${id}${passwordInput}<button>Reset password</button></form>
-${orgs.length ? `<form method="post" action="/admin/users/organization">${id}<select name="organization" aria-label="Organization">${orgOptions}</select>${roleSelect}<button>Add to organization</button></form>` : ''}
+${joinable.length ? `<form method="post" action="/admin/users/organization">${id}<select name="organization" aria-label="Organization">${
+    options(joinable.map((org) => [org.id, org.name]))}</select>${roleSelect()}<button>Add to organization</button></form>` : ''}
 <form method="post" action="/admin/users/delete">${id}<button>Delete</button></form></td></tr>`;
     });
+    const orgRows = orgs.map((org) => {
+      const id = hidden('organization', org.id);
+      const members = this.store.members(org.id).map((member) => {
+        const memberId = hidden('member', member.id);
+        return `<div>${escapeHtml(member.email)}${member.active ? '' : ' (invited)'}
+<form method="post" action="/admin/members/role">${memberId}${roleSelect(member.role)}<button>Change role</button>
+<button formaction="/admin/members/remove">Remove</button></form></div>`;
+      });
+      return `<tr><td><form method="post" action="/admin/organizations/rename">${id}<input name="name" required maxlength="500" aria-label="Name" value="${
+        escapeHtml(org.name)}"><button>Rename</button></form>
+<form method="post" action="/admin/organizations/delete">${id}<button>Delete</button></form></td><td>${members.join('') || 'Nobody yet'}</td></tr>`;
+    });
 
-    sendPage(response, status, `<h1>Users</h1>
+    sendPage(response, status, `<h1>Administration</h1>
 ${notice ? `<p role="status">${escapeHtml(notice)}</p>` : ''}${alert(error)}
+<h2>Users</h2>
 <table><thead><tr><th>Email</th><th>Organizations</th><th>Actions</th></tr></thead>
 <tbody>${rows.join('') || '<tr><td colspan="3">No users yet.</td></tr>'}</tbody></table>
-<h2>Add a user</h2>
+<h3>Add a user</h3>
 <form method="post" action="/admin/users/add">
 <label>Email<input name="email" type="email" autocomplete="off" required></label>
 <label>Password (at least ${MIN_PASSWORD_LENGTH} characters)${passwordInput}</label>
-${orgs.length ? `<label>Organization<select name="organization"><option value="">None</option>${orgOptions}</select></label>
-<label>Role${roleSelect}</label>` : '<p>There is no organization yet. Create one from the app, then add people to it here.</p>'}
-<button>Add user</button></form>`, "'self'", { wide: true });
+${orgs.length ? `<fieldset><legend>Organizations</legend>${orgs.map((org) =>
+    `<label class="check"><input type="checkbox" name="organization" value="${escapeHtml(org.id)}">${escapeHtml(org.name)}</label>`).join('')}</fieldset>
+<label>Role in these organizations${roleSelect()}</label>` : ''}
+<button>Add user</button></form>
+<h2>Organizations</h2>
+<table><thead><tr><th>Name</th><th>Members</th></tr></thead>
+<tbody>${orgRows.join('') || '<tr><td colspan="2">No organizations yet.</td></tr>'}</tbody></table>
+<h3>Create an organization</h3>
+<form method="post" action="/admin/organizations/add">
+<label>Name<input name="name" required maxlength="500" autocomplete="off"></label>
+<button>Create organization</button></form>`, "'self'", { wide: true });
   }
 }
