@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- Bug fixes go here -->
 - Signing out while your session was being refreshed in the background no longer signs you back in
 - A project's team no longer goes missing for up to five minutes when git is slow to answer, for example while the computer is busy at startup
+- Claude Agent and Claude Code CLI now list the models the bundled Claude SDK reports, so new models such as Opus 5.6 appear without waiting for a Nimbalyst update, and a session saved on an older version such as Opus 5.5 stays on it
 
 ### Removed
 <!-- Removed features go here -->
