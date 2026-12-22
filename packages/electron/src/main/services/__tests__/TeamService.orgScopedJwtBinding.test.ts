@@ -93,6 +93,7 @@ vi.mock('../CollabBackupService', () => ({}));
 vi.mock('../TeamAuthBootstrap', () => ({ createTeamAuthBootstrap: (fn: unknown) => fn }));
 
 import {
+  dropOrgScopedJwts,
   getOrgScopedJwt,
   invalidateListTeamsCache,
 } from '../TeamService';
@@ -130,6 +131,27 @@ describe('getOrgScopedJwt account binding (two-JWT rule)', () => {
   afterEach(() => {
     vi.useRealTimers();
     invalidateListTeamsCache();
+  });
+
+  it('does not serve or keep a team JWT from before sign-out', async () => {
+    const binding = { personalOrgId: SECONDARY_ACCOUNT, teamMemberId: 'secondary-team-member' };
+    resolveTeamOrgAccountBindingMock.mockResolvedValue(binding);
+    mockSwitchExchange();
+    await getOrgScopedJwt(SECONDARY_ORG, undefined, true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    dropOrgScopedJwts();
+    let answer!: (response: unknown) => void;
+    fetchMock.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    const inFlight = getOrgScopedJwt(SECONDARY_ORG);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    dropOrgScopedJwts();
+    answer({ ok: true, status: 200, json: async () => ({ sessionJwt: 'late-team-jwt', sessionToken: 'late' }) });
+    await expect(inFlight).rejects.toThrow('Signed out');
+
+    await expect(getOrgScopedJwt(SECONDARY_ORG)).resolves.toBe('secondary-team-jwt');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    dropOrgScopedJwts();
   });
 
   it('exchanges with the secondary login that owns the org, not the sync account', async () => {

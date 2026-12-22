@@ -289,6 +289,13 @@ interface CachedOrgJwt {
 const orgJwtCache = new Map<string, CachedOrgJwt>();
 const orgJwtExchangeSingleFlight = createSingleFlight<string, TeamJwt>();
 const teamAccountBindingHints = new Map<string, string>();
+let orgJwtGeneration = 0;
+
+/** Forget every team JWT, including one whose exchange is still in flight. Called on sign-out. */
+export function dropOrgScopedJwts(): void {
+  orgJwtGeneration++;
+  orgJwtCache.clear();
+}
 
 /** Buffer before JWT exp to refresh early (60 seconds). */
 const JWT_REFRESH_BUFFER_MS = 60 * 1000;
@@ -418,6 +425,7 @@ async function exchangeOrgScopedJwt(
   accountOrgId?: string,
 ): Promise<TeamJwt> {
   // logger.main.info(`[TeamService] Org JWT cache miss for ${orgId}, exchanging session...`);
+  const generation = orgJwtGeneration;
 
   // Need to exchange -- use the correct account's session token
   const sessionToken = accountOrgId
@@ -492,6 +500,10 @@ async function exchangeOrgScopedJwt(
     owningPersonalOrgId?: string;
     bindingRecorded?: boolean;
   };
+
+  if (generation !== orgJwtGeneration) {
+    throw new Error('Signed out during the organization session exchange');
+  }
 
   if (!data.sessionJwt) {
     throw new Error('Session exchange returned no JWT');
@@ -2862,6 +2874,8 @@ export function registerTeamHandlers(): void {
     invalidateListTeamsCache();
     if (authState.isAuthenticated) {
       void runAuthenticatedTeamBootstrap();
+    } else {
+      dropOrgScopedJwts();
     }
   });
 }

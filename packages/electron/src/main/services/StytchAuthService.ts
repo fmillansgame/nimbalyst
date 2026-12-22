@@ -182,6 +182,13 @@ let authState: StytchAuthState = {
 const accounts = new Map<string, StoredStytchCredentials>();
 let syncAccountId: string | null = null;
 
+/**
+ * Bumped by signOut. A refresh or exchange that was in flight across a sign-out
+ * must not write its tokens back: they belong to an account that is gone, and
+ * possibly to a different sync server.
+ */
+let authEpoch = 0;
+
 const pendingAuthFlows = new PendingAuthFlowLedger();
 const authCallbackListeners = new Map<string, AuthCallbackLoopbackController>();
 let authCallbackSuccessHandler: (() => void | Promise<void>) | null = null;
@@ -955,6 +962,7 @@ export function getPersonalUserId(): PersonalMemberId | null {
  * Returns the personal member ID, or null if resolution fails.
  */
 export async function resolvePersonalUserId(serverUrl: string): Promise<PersonalMemberId | null> {
+  const epoch = authEpoch;
   // The personal-org exchange below is authoritative. We intentionally do NOT
   // early-return on a cached personalUserId: a stale cached value (e.g. seeded
   // from a non-personal sub by the creds migration) would otherwise never be
@@ -1013,6 +1021,11 @@ export async function resolvePersonalUserId(serverUrl: string): Promise<Personal
       sessionJwt: string;
       sessionToken: string;
     };
+
+    if (epoch !== authEpoch) {
+      logger.main.info('[StytchAuthService] Ignoring a session response from before sign-out');
+      return null;
+    }
 
     if (!data.sessionJwt) {
       logger.main.error('[StytchAuthService] Session exchange returned no JWT');
@@ -1317,6 +1330,7 @@ async function doRefreshPersonalSession(serverUrl: string): Promise<PersonalRefr
   // -- do a session exchange to personal org for a fresh JWT.
   // The team JWT (authState.sessionJwt) has a short lifetime (5 min from Stytch),
   // so refresh it first to ensure the Authorization header is valid.
+  const epoch = authEpoch;
   try {
     await refreshSession(serverUrl);
     const httpUrl = serverUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:');
@@ -1344,6 +1358,11 @@ async function doRefreshPersonalSession(serverUrl: string): Promise<PersonalRefr
       sessionJwt: string;
       sessionToken: string;
     };
+
+    if (epoch !== authEpoch) {
+      logger.main.info('[StytchAuthService] Ignoring a session response from before sign-out');
+      return { ok: false, reason: 'no-session' };
+    }
 
     if (!data.sessionJwt || data.sessionJwt.split('.').length !== 3) {
       logger.main.error('[StytchAuthService] Personal session refresh returned invalid JWT');
@@ -1583,6 +1602,7 @@ export async function sendMagicLink(
  * Sign out the current user.
  */
 export async function signOut(): Promise<void> {
+  authEpoch++;
   await closeAllPendingAuthFlows();
   // Clear local state
   clearStytchCredentials();
@@ -1753,6 +1773,7 @@ export function refreshSession(serverUrl?: string): Promise<boolean> {
 }
 
 async function doRefreshSession(serverUrl?: string): Promise<boolean> {
+  const epoch = authEpoch;
   const creds = loadStytchCredentials();
   if (!creds?.sessionToken) {
     logger.main.warn('[StytchAuthService] Cannot refresh - no session token');
@@ -1812,6 +1833,11 @@ async function doRefreshSession(serverUrl?: string): Promise<boolean> {
       expires_at: string;
       org_id?: string;
     };
+
+    if (epoch !== authEpoch) {
+      logger.main.info('[StytchAuthService] Ignoring a session response from before sign-out');
+      return false;
+    }
 
     // Validate the new JWT
     if (!data.session_jwt || data.session_jwt.split('.').length !== 3) {

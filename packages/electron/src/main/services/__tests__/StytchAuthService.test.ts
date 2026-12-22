@@ -94,6 +94,38 @@ describe('StytchAuthService personal JWT refresh', () => {
     fetchMock.mockReset();
   });
 
+  // The late answer used to put the signed-out account back, token included.
+  it('stays signed out when a refresh started before sign-out answers after it', async () => {
+    const jwt = createJwt({ sub: 'member-personal', exp: Math.floor(Date.now() / 1000) + 300 });
+    await handleAuthCallback({
+      intent: 'sign-in',
+      sessionToken: 'old-session-token',
+      sessionJwt: jwt,
+      userId: 'member-personal',
+      orgId: 'org-personal',
+    });
+    let answer!: (response: unknown) => void;
+    fetchMock.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    const refresh = refreshSession('https://sync.example');
+
+    await signOut();
+    answer({
+      ok: true,
+      json: async () => ({
+        session_token: 'late-session-token',
+        session_jwt: jwt,
+        user_id: 'member-personal',
+        org_id: 'org-personal',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+
+    await expect(refresh).resolves.toBe(false);
+    expect(isAuthenticated()).toBe(false);
+    expect(getAuthState().sessionToken).toBeNull();
+    expect(getAccounts()).toEqual([]);
+  });
+
   it('replaces an expired personal JWT after refreshing a personal-org session', async () => {
     const personalUserId = 'member-personal';
     const personalOrgId = 'org-personal';
