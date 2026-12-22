@@ -28,6 +28,7 @@ vi.mock('electron', () => {
   };
   return {
     app: {
+      isPackaged: true,
       removeAllListeners: vi.fn(),
       getPath: () => '/nonexistent-user-data',
       getVersion: () => electronApp.version,
@@ -72,6 +73,7 @@ vi.mock('electron-updater', async () => {
 
 import { autoUpdater } from 'electron-updater';
 import { AutoUpdaterService } from '../autoUpdater';
+import { safeHandle } from '../../utils/ipcRegistry';
 import { isInstallingUpdate } from '../../window/windowState';
 
 const realPlatform = process.platform;
@@ -110,7 +112,7 @@ beforeEach(() => {
   analytics.sendEvent.mockReset();
   quitSteps.stopAllBackendTerminals.mockReset().mockResolvedValue(undefined);
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); setPlatform(realPlatform); });
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); vi.restoreAllMocks(); setPlatform(realPlatform); });
 
 it('refuses older releases through launch, repeated checks, and channel changes', async () => {
   const dependency = autoUpdater as unknown as { isUpdateAvailable(info: { version: string }): Promise<boolean> };
@@ -240,6 +242,29 @@ it('reports an install-on-quit that left the old version in place, once per laun
     install_trigger: 'quit',
     attempts: '1',
   });
+});
+
+// The feed is the official one, so an update would replace a fork or local build.
+it.each([
+  { official: 'false', checks: 0 },
+  { official: 'true', checks: 3 },
+])('looks for updates only in an official build (OFFICIAL_BUILD=$official)', async ({ official, checks }) => {
+  vi.stubEnv('OFFICIAL_BUILD', official);
+  vi.useFakeTimers();
+  const background = vi.spyOn(autoUpdater, 'checkForUpdatesAndNotify').mockResolvedValue(null);
+  const manual = vi.spyOn(autoUpdater, 'checkForUpdates').mockResolvedValue(null);
+  vi.mocked(safeHandle).mockClear();
+  const service = launch('0.87.1');
+
+  service.startAutoUpdateCheck(60);
+  await vi.advanceTimersByTimeAsync(30_000);
+  service.stopAutoUpdateCheck();
+  await service.checkForUpdatesWithUI();
+  await vi.mocked(safeHandle).mock.calls.find(([channel]) => channel === 'check-for-updates')![1]({} as never);
+
+  expect(background.mock.calls.length + manual.mock.calls.length).toBe(checks);
+  const refusal = electronApp.sent.filter(({ channel }) => channel === 'update-toast:error');
+  expect(refusal).toHaveLength(official === 'true' ? 0 : 1);
 });
 
 it('does not record a hand-off when the app quits with nothing downloaded or with a failure exit code', () => {

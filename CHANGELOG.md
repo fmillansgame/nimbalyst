@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 <!-- Changes to existing functionality go here -->
+- Builds that are not official Nimbalyst releases no longer update themselves, so a fork or local build is not replaced by an official one
 
 ### Fixed
 <!-- Bug fixes go here -->

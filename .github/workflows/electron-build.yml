@@ -461,7 +461,8 @@ jobs:
           REQUIRE_NOTARIZE: ${{ env.IS_RELEASE }}
           # Mark as official build for analytics tracking
           # This ensures PostHog only sends data from official GitHub release builds
-          OFFICIAL_BUILD: 'true'
+          # A fork's build must not update itself from the official releases.
+          OFFICIAL_BUILD: ${{ github.repository == 'nimbalyst/nimbalyst' }}
           # Architecture for this build job
           BUILD_ARCH: ${{ matrix.arch }}
         working-directory: packages/electron

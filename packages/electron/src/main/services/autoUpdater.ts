@@ -52,6 +52,13 @@ const GITHUB_UPDATE_PROVIDER = {
   repo: 'nimbalyst'
 };
 
+/**
+ * Only official releases update themselves. The feed above is the official one,
+ * so an update would silently replace a fork's or a local build with it.
+ * OFFICIAL_BUILD is fixed at compile time (electron.vite.config.ts).
+ */
+const canSelfUpdate = () => process.env.OFFICIAL_BUILD === 'true';
+
 // classifyUpdateError, categorizeDownloadDuration, isWindowsRenameLockError
 // moved to ./autoUpdaterUtils so unit tests can import them without pulling
 // in this module's Electron-app-global load chain (see #245). Alias keeps
@@ -525,6 +532,7 @@ export class AutoUpdaterService {
 
   private setupIpcHandlers() {
     safeHandle('check-for-updates', async () => {
+      if (!canSelfUpdate()) return null;
       if (this.isCheckingForUpdate) {
         return { checking: true };
       }
@@ -707,6 +715,10 @@ export class AutoUpdaterService {
 
   public startAutoUpdateCheck(intervalMinutes = 60) {
     this.reportFailedInstall();
+    if (!canSelfUpdate()) {
+      log.info('Not an official build: automatic updates are off');
+      return;
+    }
 
     // Initial check after 30 seconds
     setTimeout(() => {
@@ -731,6 +743,7 @@ export class AutoUpdaterService {
   }
 
   public async checkForUpdates() {
+    if (!canSelfUpdate()) return;
     if (this.isCheckingForUpdate) {
       log.info('Already checking for updates, skipping...');
       return;
@@ -761,6 +774,13 @@ export class AutoUpdaterService {
           message: 'Update checking is not available in development mode'
         });
       }, 500);
+      return;
+    }
+
+    if (!canSelfUpdate()) {
+      this.sendToFrontmostWindow('update-toast:error', {
+        message: 'This is not an official Nimbalyst build, so it does not update itself.'
+      });
       return;
     }
 
