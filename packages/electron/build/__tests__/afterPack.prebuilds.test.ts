@@ -1,12 +1,12 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { createRequire } from 'module';
 
 const require_ = createRequire(import.meta.url);
-const { prebuildsForTarget, pruneSqlitePrebuilds, pruneNodePtyPrebuilds, pruneOnnxRuntimeBinaries, validatePackagedRipgrep } =
+const { prebuildsForTarget, pruneSqlitePrebuilds, pruneNodePtyPrebuilds, pruneOnnxRuntimeBinaries, validatePackagedRipgrep, waitUntilWritable } =
   require_('../afterPack.js');
 
 const ALL_PREBUILDS = [
@@ -254,5 +254,56 @@ describe('validatePackagedRipgrep', () => {
     const { resourcesDir } = makeRipgrep('exe');
     const run = () => { throw new Error('must not execute a foreign binary'); };
     expect(validatePackagedRipgrep(resourcesDir, 'win32', 'arm64', { ...host, run })).toBe(false);
+  });
+});
+
+// The build runs the packaged executable to validate it, then electron-builder
+// rewrites that file. A lingering Windows lock made every setup build fail.
+describe('waitUntilWritable', () => {
+  const locked = () => Object.assign(new Error('locked'), { code: 'EBUSY' });
+  afterEach(() => vi.restoreAllMocks());
+
+  function makeExe(): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nim-afterpack-lock-'));
+    created.push(root);
+    const exe = path.join(root, 'app.exe');
+    fs.writeFileSync(exe, 'executable');
+    return exe;
+  }
+
+  it('waits for the lock to go away and leaves the file unchanged', async () => {
+    const exe = makeExe();
+    const open = vi.spyOn(fs.promises, 'open').mockRejectedValueOnce(locked());
+    expect(await waitUntilWritable(exe, { timeoutMs: 5000, stableMs: 0, intervalMs: 1 })).toBe(true);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(fs.readFileSync(exe, 'utf8')).toBe('executable');
+  });
+
+  it('starts the wait again when the lock appears after a free moment', async () => {
+    const exe = makeExe();
+    const realOpen = fs.promises.open;
+    let calls = 0;
+    vi.spyOn(fs.promises, 'open').mockImplementation(((...args: Parameters<typeof realOpen>) => {
+      calls += 1;
+      return calls === 2 ? Promise.reject(locked()) : realOpen(...args);
+    }) as typeof realOpen);
+    expect(await waitUntilWritable(exe, { timeoutMs: 5000, stableMs: 50, intervalMs: 1 })).toBe(true);
+    expect(calls).toBeGreaterThan(3);
+  });
+
+  it('treats a file that opens but cannot be truncated as locked', async () => {
+    const close = vi.fn(async () => undefined);
+    vi.spyOn(fs.promises, 'open').mockResolvedValue({
+      stat: async () => ({ size: 10 }),
+      read: async () => undefined,
+      truncate: async () => { throw Object.assign(new Error('mapped'), { code: 'UNKNOWN' }); },
+      close,
+    } as unknown as fs.promises.FileHandle);
+    expect(await waitUntilWritable('app.exe', { timeoutMs: 5, stableMs: 0, intervalMs: 1 })).toBe(false);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it('does not hide a missing executable', async () => {
+    await expect(waitUntilWritable(path.join(path.dirname(makeExe()), 'missing.exe'))).rejects.toThrow(/ENOENT/);
   });
 });

@@ -184,8 +184,80 @@ exports.default = async function(context) {
   validatePackagedTutorialProject(resourcesDir);
   validatePackagedRipgrep(resourcesDir, platformName, arch);
 
+  if (platformName === 'win32' && process.platform === 'win32') {
+    await waitUntilWritable(path.join(appOutDir, `${packager.appInfo.productName}.exe`));
+  }
+
   console.log('AfterPack: Complete');
 };
+
+// The SDK validation above runs the packaged executable. Windows then locks the
+// new file for a second or two (antivirus scans do this), sometimes only after a
+// short delay, and electron-builder rewrites its icon and version right after
+// this hook, so the build failed with EBUSY or UNKNOWN. Wait until the file has
+// stayed free for a while. If the lock outlasts the timeout, return and let
+// electron-builder report it.
+exports.waitUntilWritable = waitUntilWritable;
+async function waitUntilWritable(filePath, { timeoutMs = 60000, stableMs = 4000, intervalMs = 250 } = {}) {
+  const start = Date.now();
+  let freeSince = null;
+  let lastError = null;
+  for (;;) {
+    const error = await probeTruncate(filePath);
+    const now = Date.now();
+    if (error) {
+      lastError = error;
+      freeSince = null;
+    } else {
+      freeSince ??= now;
+      if (now - freeSince >= stableMs) {
+        if (lastError) {
+          console.log(`AfterPack: ${path.basename(filePath)} was locked (${lastError.code}), free after ${freeSince - start}ms`);
+        }
+        return true;
+      }
+    }
+    if (now - start >= timeoutMs) {
+      console.warn(`AfterPack: ${filePath} is still locked after ${timeoutMs}ms (${lastError?.code})`);
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}
+
+// Returns the lock error, or null when the file can be rewritten. Opening the
+// file is not enough: a file that is still mapped in memory opens fine but
+// cannot be truncated (UNKNOWN), and electron-builder's rewrite truncates. So
+// drop the last byte and put it back.
+async function probeTruncate(filePath) {
+  let handle;
+  try {
+    handle = await fs.promises.open(filePath, 'r+');
+  } catch (error) {
+    if (isLockError(error)) return error;
+    throw error;
+  }
+  try {
+    const { size } = await handle.stat();
+    const lastByte = Buffer.alloc(1);
+    await handle.read(lastByte, 0, 1, size - 1);
+    try {
+      await handle.truncate(size - 1);
+    } catch (error) {
+      if (isLockError(error)) return error;
+      throw error;
+    }
+    // Not caught: a failure here leaves a damaged file and must fail the build.
+    await handle.write(lastByte, 0, 1, size - 1);
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+function isLockError(error) {
+  return ['EBUSY', 'EPERM', 'EACCES', 'UNKNOWN'].includes(error.code);
+}
 
 // Names of the better-sqlite3 prebuilds that `lib/binding.js#getPrebuildPath()`
 // can resolve at runtime for a given build target. Linux picks linuxmusl-* when
